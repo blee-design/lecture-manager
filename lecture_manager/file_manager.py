@@ -87,8 +87,8 @@ def describe_syllabus_id(syllabus_id, paper_key):
     if not syllabus_id or not paper_key:
         return out
 
-    m = re.match(r'^(\d{1,2})(?:\.(\d{1,2}))?(?:\.(\d{1,2}))?(?:-(\S+))?$',
-                 str(syllabus_id).strip())
+    m = re.match(r'^(\d{1,2})(?:\.(\d{1,2}))?(?:\.(\d+))?(?:-(\S+))?$',
+             str(syllabus_id).strip())
     if not m:
         return out
 
