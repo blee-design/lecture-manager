@@ -3193,6 +3193,7 @@ def _print_import_preview(filepath, questions):
     insts  = Counter(q.get('institution')   or '(none)'     for q in questions)
     levels = Counter(str(q.get('level') or '—')            for q in questions)
     papers = Counter(q.get('paper') or '—'                 for q in questions)
+    sources = Counter(q.get('source') or '(no source)' for q in questions)
     types  = Counter(q.get('type')  or 'essay'             for q in questions)
     groups = Counter(q.get('group') or '—'                 for q in questions)
     marks  = Counter(str(q.get('marks')) if q.get('marks') is not None else '—'
@@ -3203,6 +3204,7 @@ def _print_import_preview(filepath, questions):
     print(f"  Institution     : {_top(insts, 1)}")
     print(f"  Level(s)        : {_top(levels, 3)}")
     print(f"  Paper(s)        : {_top(papers, 2)}")
+    print(f"  Source(s)       : {_top(sources, 3)}")
     print(f"  Type(s)         : {_top(types, 4)}")
     if any(q.get('marks') is not None for q in questions):
         print(f"  Marks           : {_top(marks, 4)}")
