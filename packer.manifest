@@ -12,5 +12,5 @@ include gallery-dl.conf
 include README.md
 include LICENSE
 include Makefile
-include lecture-manager.sh
-recursive-include docs *
+# include lecture-manager.sh
+# recursive-include docs *
