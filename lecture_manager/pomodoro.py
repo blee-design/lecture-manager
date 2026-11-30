@@ -385,20 +385,9 @@ class PomodoroApp:
         self.paused = False
         self.current_phase = "work"
 
-        # Set cycles_completed to today's count
-        self.today_count = self.count_today_pomodoros()
+        # Initialize the cycle count from today's completed work logs.
+        # A restored session will load its saved cycle state separately.
         self.cycles_completed = self.today_count
-        # Update the state table to reflect today's count (keeps DB in sync)
-        try:
-            conn = get_connection()
-            cursor = conn.cursor()
-            cursor.execute("UPDATE pomodoro_state SET cycles_completed = %s WHERE id = 1", (self.cycles_completed,))
-            conn.commit()
-            cursor.close()
-            conn.close()
-        except Exception:
-            pass
-        # ------------------------------------------
 
         self._after_id = None
         self.task_var = tk.StringVar()
@@ -2954,6 +2943,7 @@ class PomodoroApp:
                 return None
             updated = row['updated_at']
             age = (datetime.now() - updated).total_seconds() if updated else None
+            # Keep saved sessions resumable for up to 2 hours.
             if age is None or age >= 7200:
                 print(f"[Pomodoro] state is {int(age)}s old (≥7200) — expired.")
                 return None
@@ -2980,7 +2970,10 @@ class PomodoroApp:
             # Restore core state
             self.current_phase = state['current_phase']
             self.remaining_seconds = state['remaining_seconds']
-            self.cycles_completed = state['cycles_completed']
+            # Recalculate today's completed Pomodoros from the log.
+            # Do not reuse yesterday's saved cycle count.
+            self.today_count = self.count_today_pomodoros()
+            self.cycles_completed = self.today_count
 
             # --- NEW: Restore Syllabus FIRST ---
             saved_syllabus = state.get('syllabus')
