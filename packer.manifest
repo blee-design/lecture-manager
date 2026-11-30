@@ -9,13 +9,13 @@ include quotes.txt
 include gallery-dl.conf
 
 # ---- Documentation and scripts ----
-# include README.md
-# include LICENSE
-# include Makefile
-# include lecture-manager.sh
-# recursive-include docs *
+include README.md
+include LICENSE
+include Makefile
+include lecture-manager.sh
+recursive-include docs *
 
-exclude LICENSE
-exclude Makefile
-exclude MANIFEST.in
-exclude README.md
+# exclude LICENSE
+# exclude Makefile
+# exclude MANIFEST.in
+# exclude README.md
