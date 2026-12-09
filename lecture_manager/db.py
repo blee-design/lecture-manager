@@ -1378,6 +1378,7 @@ def _baseline_migration_v1(cursor):
         syllabus_key   VARCHAR(60)  NOT NULL UNIQUE,
         display_name   VARCHAR(255) NOT NULL,
         level          VARCHAR(20)  NULL,
+        alias          VARCHAR(255) DEFAULT NULL,
         description    TEXT         NULL,
         active         BOOLEAN      DEFAULT TRUE,
         display_order  INT          DEFAULT 0,

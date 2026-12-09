@@ -417,10 +417,27 @@ def insert_question(q_dict, source=None, force=False):
             f"Valid keys: {valid}. Fix the source file or add the paper via Syllabus Setup."
         )
     group = clean_value(q_dict.get('group'))
+    subject_val = clean_value(q_dict.get('subject')) or ''
+    chapter_val = clean_value(q_dict.get('chapter')) or ''
+    syll_code_val = clean_value(q_dict.get('syllabus_code'))
+
+    # Auto-detect subject, chapter, and group from paper + syllabus_code
+    if paper and syll_code_val:
+        from ..question_bank import detect_subject_chapter_from_syllabus
+        det_subj, det_chap, det_grp, norm_code = detect_subject_chapter_from_syllabus(
+            paper, syll_code_val
+        )
+        if norm_code:
+            syll_code_val = norm_code
+        if det_subj and not subject_val:
+            subject_val = det_subj
+        if det_chap and not chapter_val:
+            chapter_val = det_chap
+        group = det_grp or None
 
     # If no group is provided in the import file, auto-lookup from the syllabus!
-    if not group and paper and q_dict.get('syllabus_code'):
-        subj_code = str(q_dict.get('syllabus_code')).split('.')[0].zfill(2)
+    if not group and paper and syll_code_val:
+        subj_code = str(syll_code_val).split('.')[0].zfill(2)
         conn_g = get_connection()
         cur_g = conn_g.cursor()
         cur_g.execute("SELECT `group` FROM subjects WHERE paper = %s AND chapter = %s", (paper, subj_code))
@@ -443,13 +460,13 @@ def insert_question(q_dict, source=None, force=False):
             # Build keyword arguments for update
             nep_val, eng_val = _split_text_into_transcriptions(q_dict)
             update_kwargs = {
-                'subject': q_dict.get('subject', ''),
+                'subject': subject_val,
                 'paper': paper,
                 'group': group,
                 'marks': _compute_marks(q_dict),
                 'marks_breakdown': q_dict.get('marks_breakdown'),
                 'penalty': q_dict.get('penalty', 0),
-                'chapter': q_dict.get('chapter', ''),
+                'chapter': chapter_val,
                 'question_number': question_number,
                 'nepali_transcription': nep_val,
                 'english_transcription': eng_val,
@@ -471,7 +488,7 @@ def insert_question(q_dict, source=None, force=False):
                 'filetypes': q_dict.get('filetypes', '.doc,.docx,.pdf,.png,.jpg,.jpeg'),
                 'maxbytes': q_dict.get('maxbytes', 2097152),
                 'grader_info': q_dict.get('grader_info'),
-                'syllabus_code': q_dict.get('syllabus_code'),
+                'syllabus_code': syll_code_val,
                 'type': q_dict.get('type', 'essay'),
                 'feedback_true': q_dict.get('feedback_true'),
                 'feedback_false': q_dict.get('feedback_false'),
@@ -521,13 +538,13 @@ def insert_question(q_dict, source=None, force=False):
         alias=(q_dict.get('alias') or None),
         date=date,
         institution=institution,
-        subject=q_dict.get('subject', ''),
+        subject=subject_val,
         paper=paper,
         group=group,
         marks=_compute_marks(q_dict),
         marks_breakdown=q_dict.get('marks_breakdown'),
         penalty=q_dict.get('penalty', 0),
-        chapter=q_dict.get('chapter', ''),
+        chapter=chapter_val,
         question_number=question_number,
         nepali=nep_val,
         english=eng_val,
@@ -550,7 +567,7 @@ def insert_question(q_dict, source=None, force=False):
         filetypes=q_dict.get('filetypes', '.doc,.docx,.pdf,.png,.jpg,.jpeg'),
         maxbytes=q_dict.get('maxbytes', 2097152),
         grader_info=q_dict.get('grader_info'),
-        syllabus_code=q_dict.get('syllabus_code'),
+        syllabus_code=syll_code_val,
         q_type=q_dict.get('type', 'essay'),
         feedback_true=q_dict.get('feedback_true'),
         feedback_false=q_dict.get('feedback_false'),

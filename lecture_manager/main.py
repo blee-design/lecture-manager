@@ -586,8 +586,56 @@ def _manage_syllabi_submenu(SC, current_id):
                 print_colored("[!] Display name required.", COLORS.RED)
                 continue
             level = input("Level (e.g. 4, 6, pretest — optional): ").strip() or None
+            alias = input("Alias (optional, blank to auto-detect from DB/name): ").strip() or None
+            if not alias:
+                try:
+                    conn_a = SC.get_connection()
+                    cur_a = conn_a.cursor()
+                    if level:
+                        cur_a.execute(
+                            """
+                            SELECT alias, COUNT(*) AS cnt
+                            FROM syllabi
+                            WHERE CAST(level AS CHAR) = %s
+                              AND alias IS NOT NULL
+                              AND TRIM(alias) != ''
+                            GROUP BY alias
+                            ORDER BY cnt DESC, id DESC
+                            LIMIT 1
+                            """,
+                            (str(level).strip(),),
+                        )
+                        row_a = cur_a.fetchone()
+                        if row_a and row_a[0]:
+                            alias = str(row_a[0]).strip()
+                        else:
+                            cur_a.execute(
+                                """
+                                SELECT alias, COUNT(*) AS cnt
+                                FROM questions
+                                WHERE CAST(level AS CHAR) = %s
+                                  AND alias IS NOT NULL
+                                  AND TRIM(alias) != ''
+                                  AND LOWER(TRIM(alias)) != 'clear'
+                                GROUP BY alias
+                                ORDER BY cnt DESC, MAX(id) DESC
+                                LIMIT 1
+                                """,
+                                (str(level).strip(),),
+                            )
+                            row_q = cur_q = cur_a.fetchone()
+                            if row_q and row_q[0]:
+                                alias = str(row_q[0]).strip()
+                    cur_a.close()
+                    conn_a.close()
+                except Exception:
+                    pass
+            if not alias and " - " in name:
+                tail = name.split(" - ")[-1].strip()
+                if tail and tail.lower() != name.lower():
+                    alias = tail
             desc = input("Description (optional): ").strip() or None
-            if SC.add_syllabus(key, name, level, desc):
+            if SC.add_syllabus(key, name, level, desc, alias=alias):
                 print_colored(f"[✓] Syllabus '{name}' added.", COLORS.GREEN)
 
         # ---------- 2. Edit ----------
@@ -597,21 +645,26 @@ def _manage_syllabi_submenu(SC, current_id):
                 continue
             for i, s in enumerate(syllabi, 1):
                 lvl = f"  (L{s['level']})" if s.get('level') else ""
-                print(f"  {i}. {s['display_name']}{lvl}")
+                al = f"  [{s['alias']}]" if s.get('alias') else ""
+                print(f"  {i}. {s['display_name']}{lvl}{al}")
             si = input("Edit which? number (blank to cancel): ").strip()
             if not si.isdigit() or not (1 <= int(si) <= len(syllabi)):
                 continue
             s = syllabi[int(si) - 1]
             print(f"\n  Current display name : {s['display_name']}")
             print(f"  Current level        : {s.get('level') or '(none)'}")
+            print(f"  Current alias        : {s.get('alias') or '(none)'}")
             print(f"  Current description  : {s.get('description') or '(none)'}")
-            new_name = input("New display name (blank to keep): ").strip()
-            new_lvl  = input("New level (blank to keep, 'clear' to blank): ").strip()
-            new_desc = input("New description (blank to keep): ").strip()
+            new_name  = input("New display name (blank to keep): ").strip()
+            new_lvl   = input("New level (blank to keep, 'clear' to blank): ").strip()
+            new_alias = input("New alias (blank to keep, 'clear' to blank): ").strip()
+            new_desc  = input("New description (blank to keep): ").strip()
             updates = {}
             if new_name: updates['display_name'] = new_name
             if new_lvl:
                 updates['level'] = None if new_lvl.lower() == 'clear' else new_lvl
+            if new_alias:
+                updates['alias'] = None if new_alias.lower() == 'clear' else new_alias
             if new_desc: updates['description'] = new_desc
             if not updates:
                 print_colored("No changes.", COLORS.YELLOW)

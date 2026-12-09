@@ -174,6 +174,192 @@ def resolve_question_syllabus(q):
         out['reason'] = 'raw code'
     return out
 
+
+def detect_subject_chapter_from_syllabus(paper_key, syllabus_code):
+    """
+    Auto-detect (subject_name, chapter_name, group, normalized_code)
+    from `paper_key` and a syllabus code such as '1.2', '01.02', or even
+    a 3-part lecture code '1.2.3' (where the 3rd part is ignored).
+    """
+    if not paper_key or not syllabus_code:
+        return None, None, None, None
+
+    raw = str(syllabus_code).strip()
+    m = re.search(r'(\d{1,2})\.(\d{1,2})', raw)
+    if not m:
+        return None, None, None, None
+
+    subj_code = f"{int(m.group(1)):02d}"
+    chap_code = f"{int(m.group(2)):02d}"
+    norm_code = f"{subj_code}.{chap_code}"
+
+    subject_name = None
+    chapter_name = None
+    group_val = None
+
+    try:
+        from . import syllabus_config as SC
+        subjects = SC.get_subjects(paper_key=paper_key, active_only=False)
+        matched_subj = None
+        for s in subjects:
+            s_code = str(s.get('chapter') or '').strip().zfill(2)
+            if s_code == subj_code:
+                matched_subj = s
+                subject_name = (s.get('name') or '').strip() or None
+                group_val = (s.get('group') or '').strip() or None
+                break
+
+        if matched_subj:
+            chapters = SC.get_chapters(subject_id=matched_subj['id'], active_only=False)
+            for ch in chapters:
+                c_code = str(ch.get('chapter_code') or '').strip().zfill(2)
+                if c_code == chap_code:
+                    c_name = (ch.get('name') or '').strip()
+                    if c_name:
+                        chapter_name = f"{c_name} ({norm_code})"
+                    break
+    except Exception:
+        pass
+
+    if not subject_name or not chapter_name or not group_val:
+        try:
+            conn = get_connection()
+            cur = conn.cursor(dictionary=True)
+            cur.execute(
+                "SELECT id, name, `group` FROM subjects WHERE paper = %s AND LPAD(TRIM(chapter), 2, '0') = %s LIMIT 1",
+                (paper_key, subj_code),
+            )
+            s_row = cur.fetchone()
+            subj_id = None
+            if s_row:
+                subj_id = s_row['id']
+                if not subject_name and s_row.get('name'):
+                    subject_name = s_row['name'].strip()
+                if not group_val and s_row.get('group'):
+                    group_val = s_row['group'].strip()
+
+            if not chapter_name and subj_id:
+                cur.execute(
+                    "SELECT name FROM chapters WHERE subject_id = %s AND LPAD(TRIM(chapter_code), 2, '0') = %s LIMIT 1",
+                    (subj_id, chap_code),
+                )
+                c_row = cur.fetchone()
+                if c_row and c_row.get('name'):
+                    chapter_name = f"{c_row['name'].strip()} ({norm_code})"
+            cur.close()
+            conn.close()
+        except Exception:
+            pass
+
+    if not chapter_name:
+        chapter_name = f"Chapter {chap_code} ({norm_code})"
+
+    return subject_name, chapter_name, group_val, norm_code
+
+
+def _pick_paper_interactive(current_paper=None, allow_clear=False, prompt_label="Choose paper"):
+    """
+    Display configured papers from syllabus_config so the user can select
+    by number instead of typing raw paper_key strings like 'nrb_l6_paper_i'.
+    Returns:
+      - paper_key (str) if selected
+      - None if cleared or cancelled
+      - '__SKIP__' if user pressed Enter to keep current value
+    """
+    from . import syllabus_config as SC
+
+    papers = SC.get_papers(active_only=False) or []
+    syllabi = {s['id']: s for s in (SC.get_syllabi(active_only=False) or [])}
+
+    if not papers:
+        raw = input(color_text(
+            f"  Paper key [{current_paper or ''}]: ", COLORS.MAGENTA
+        )).strip()
+        if not raw:
+            return '__SKIP__'
+        if allow_clear and raw.lower() in ('clear', 'none', 'null'):
+            return None
+        return raw
+
+    from collections import defaultdict
+
+    grouped = defaultdict(list)
+    ordered_syl_ids = []
+    for p in papers:
+        sid = p.get('syllabus_id')
+        if sid not in grouped:
+            ordered_syl_ids.append(sid)
+        grouped[sid].append(p)
+
+    indexed_papers = []
+    print()
+    print_colored("  " + _title_rule("📄 SELECT SYLLABUS PAPER"), COLORS.CYAN)
+
+    for sid in ordered_syl_ids:
+        syl = syllabi.get(sid)
+        if syl:
+            lvl_str = f"  ·  Level {syl['level']}" if syl.get('level') else ""
+            syl_header = f"{syl.get('display_name') or 'Syllabus'}{lvl_str}"
+        else:
+            syl_header = "Other / Unassigned Syllabus"
+
+        print()
+        print_colored(f"  📚  {syl_header}", COLORS.CYAN, bold=True)
+        print("  " + "─" * (_QB_WIDTH - 6))
+
+        for p in grouped[sid]:
+            indexed_papers.append(p)
+            idx_num = len(indexed_papers)
+            pk = p.get('paper_key') or ''
+            disp = p.get('display_name') or pk
+            cur_badge = (
+                f"  {color_text('★ current', COLORS.GREEN, bold=True)}"
+                if current_paper and pk == current_paper else ""
+            )
+            print(f"     {color_text(f'{idx_num:2}.', COLORS.WHITE, bold=True)} "
+                  f"{disp:<38} {color_text(f'[{pk}]', COLORS.BLUE)}{cur_badge}")
+
+    custom_idx = len(indexed_papers) + 1
+    print()
+    print("  " + "─" * (_QB_WIDTH - 4))
+    print(f"     {custom_idx:2}. {color_text('Type custom paper key manually', COLORS.WHITE)}")
+    if allow_clear:
+        print(f"      c. {color_text('Clear paper (set to None)', COLORS.YELLOW)}")
+    print(f"      0. {color_text('Cancel / keep current', COLORS.WHITE)}")
+    print_colored("  " + "─" * (_QB_WIDTH - 4), COLORS.CYAN)
+
+    raw = input(color_text(f"\n  {prompt_label}: ", COLORS.MAGENTA)).strip().lower()
+    if raw == '' or raw == '0':
+        return '__SKIP__'
+    if allow_clear and raw == 'c':
+        return None
+    if raw.isdigit():
+        idx = int(raw)
+        if 1 <= idx <= len(indexed_papers):
+            return indexed_papers[idx - 1].get('paper_key')
+        if idx == custom_idx:
+            manual = input(color_text("  Enter paper_key: ", COLORS.MAGENTA)).strip()
+            return manual if manual else '__SKIP__'
+
+    print_colored("[!] Invalid selection.", COLORS.RED)
+    return '__SKIP__'
+
+    raw = input(color_text(f"  {prompt_label}: ", COLORS.MAGENTA)).strip().lower()
+    if raw == '' or raw == '0':
+        return '__SKIP__'
+    if allow_clear and raw == 'c':
+        return None
+    if raw.isdigit():
+        idx = int(raw)
+        if 1 <= idx <= len(papers):
+            return papers[idx - 1].get('paper_key')
+        if idx == custom_idx:
+            manual = input(color_text("  Enter paper_key: ", COLORS.MAGENTA)).strip()
+            return manual if manual else '__SKIP__'
+
+    print_colored("[!] Invalid selection.", COLORS.RED)
+    return '__SKIP__'
+
 def get_question_links(qid):
     """
     Return every link row for a question, primary first.
@@ -943,6 +1129,19 @@ def add_question(date, institution, subject, paper, group, marks, chapter,
     if notes == '':
         notes = None
 
+    # Auto-detect subject, chapter, and group from paper + syllabus_code
+    if paper and syllabus_code:
+        det_subj, det_chap, det_grp, norm_code = detect_subject_chapter_from_syllabus(
+            paper, syllabus_code
+        )
+        if norm_code:
+            syllabus_code = norm_code
+        if det_subj and not subject:
+            subject = det_subj
+        if det_chap and not chapter:
+            chapter = det_chap
+        group = det_grp or None
+
     # Normalise the question number centrally so every caller behaves the same
     question_number = normalize_question_number(question_number)
 
@@ -1432,8 +1631,32 @@ def update_question(qid, **kwargs):
     cursor = conn.cursor()
     try:
         # ---- 1. Compare scalar fields against the DB first ----
-        scalars_changed = _scalar_fields_differ(cursor, qid, scalar_updates) \
-                          if scalar_updates else False
+        scalars_changed = False
+        if 'paper' not in scalar_updates and 'syllabus_code' not in scalar_updates:
+            scalars_changed = _scalar_fields_differ(cursor, qid, scalar_updates) \
+                              if scalar_updates else False
+
+        if 'paper' in scalar_updates or 'syllabus_code' in scalar_updates:
+            cursor.execute(
+                "SELECT paper, syllabus_code, subject, chapter, `group` FROM questions WHERE id = %s",
+                (qid,),
+            )
+            cur_q = cursor.fetchone()
+            if cur_q:
+                eff_paper = scalar_updates.get('paper') if 'paper' in scalar_updates else cur_q[0]
+                eff_code = scalar_updates.get('syllabus_code') if 'syllabus_code' in scalar_updates else cur_q[1]
+                det_subj, det_chap, det_grp, norm_code = detect_subject_chapter_from_syllabus(
+                    eff_paper, eff_code
+                )
+                if norm_code and 'syllabus_code' in scalar_updates:
+                    scalar_updates['syllabus_code'] = norm_code
+                if det_subj and 'subject' not in scalar_updates:
+                    scalar_updates['subject'] = det_subj
+                if det_chap and 'chapter' not in scalar_updates:
+                    scalar_updates['chapter'] = det_chap
+                if 'group' not in scalar_updates:
+                    scalar_updates['group'] = det_grp or None
+            scalars_changed = _scalar_fields_differ(cursor, qid, scalar_updates)
 
         if scalars_changed:
             cols = list(scalar_updates.keys())
@@ -3735,7 +3958,149 @@ def add_question_interactive():
     date = _prompt_field("Date (YYYY-MM-DD, Enter for today): ")
     if not date:
         date = datetime.today().strftime('%Y-%m-%d')
-    institution = _prompt_field("Institution: ")
+
+    picked_paper = _pick_paper_interactive(current_paper=None, allow_clear=False, prompt_label="Choose paper")
+    paper = None if picked_paper in ('__SKIP__', None) else picked_paper
+    if paper:
+        print_colored(f"  Selected paper: {paper}", COLORS.GREEN)
+
+    syllabus_code = _prompt_field("Syllabus code (e.g. 1.2 or 01.02, Enter to skip): ")
+
+    det_subj, det_chap, det_grp, norm_code = detect_subject_chapter_from_syllabus(
+        paper, syllabus_code
+    )
+    if norm_code:
+        syllabus_code = norm_code
+
+    # Infer syllabus-level defaults (institution / level) dynamically from DB
+    auto_institution = None
+    auto_raw_level = None
+    if paper:
+        try:
+            from . import syllabus_config as SC
+            p_obj = next((p for p in (SC.get_papers(active_only=False) or [])
+                          if p.get('paper_key') == paper), None)
+            s_obj = next((s for s in (SC.get_syllabi(active_only=False) or [])
+                          if p_obj and s.get('id') == p_obj.get('syllabus_id')), None)
+            if s_obj and s_obj.get('level'):
+                auto_raw_level = str(s_obj['level']).strip()
+            if not auto_raw_level:
+                m_lvl = re.search(r'(?:^|[_-])l(\d+)(?:$|[_-])', str(paper).lower())
+                if m_lvl:
+                    auto_raw_level = m_lvl.group(1)
+
+            conn_i = get_connection()
+            cur_i = conn_i.cursor()
+
+            # 1. Most frequent institution for this exact paper
+            cur_i.execute(
+                """
+                SELECT institution, COUNT(*) AS cnt
+                FROM questions
+                WHERE paper = %s
+                  AND institution IS NOT NULL
+                  AND TRIM(institution) != ''
+                GROUP BY institution
+                ORDER BY cnt DESC, MAX(id) DESC
+                LIMIT 1
+                """,
+                (paper,),
+            )
+            r_inst = cur_i.fetchone()
+            if r_inst and r_inst[0]:
+                auto_institution = r_inst[0].strip()
+
+            # 2. Most frequent institution across papers sharing the same syllabus_id
+            if not auto_institution and p_obj and p_obj.get('syllabus_id'):
+                cur_i.execute(
+                    """
+                    SELECT q.institution, COUNT(*) AS cnt
+                    FROM questions q
+                    JOIN papers p ON q.paper = p.paper_key
+                    WHERE p.syllabus_id = %s
+                      AND q.institution IS NOT NULL
+                      AND TRIM(q.institution) != ''
+                    GROUP BY q.institution
+                    ORDER BY cnt DESC, MAX(q.id) DESC
+                    LIMIT 1
+                    """,
+                    (p_obj['syllabus_id'],),
+                )
+                r_syl_inst = cur_i.fetchone()
+                if r_syl_inst and r_syl_inst[0]:
+                    auto_institution = r_syl_inst[0].strip()
+
+            # 3. Match words/tokens from paper/syllabus against existing DB institutions
+            if not auto_institution:
+                cur_i.execute(
+                    """
+                    SELECT DISTINCT TRIM(institution)
+                    FROM questions
+                    WHERE institution IS NOT NULL
+                      AND TRIM(institution) != ''
+                    """
+                )
+                existing_insts = [r[0] for r in cur_i.fetchall() if r and r[0]]
+                haystack_tokens = set(
+                    re.findall(r'[a-z0-9]+', " ".join([
+                        str(paper or ''),
+                        str((p_obj or {}).get('paper_key') or ''),
+                        str((p_obj or {}).get('display_name') or ''),
+                        str((s_obj or {}).get('display_name') or ''),
+                    ]).lower())
+                )
+                for inst_name in existing_insts:
+                    inst_tokens = set(re.findall(r'[a-z0-9]+', inst_name.lower()))
+                    # Ignore generic filler words when matching
+                    meaningful = {
+                        t for t in inst_tokens
+                        if len(t) >= 2 and t not in {'of', 'the', 'and', 'for', 'in', 'bank', 'limited', 'commission', 'service', 'public', 'nepal'}
+                    }
+                    if meaningful & haystack_tokens:
+                        auto_institution = inst_name
+                        break
+
+            cur_i.close()
+            conn_i.close()
+        except Exception:
+            pass
+
+    if det_subj:
+        print_colored(f"  [✓] Subject auto-detected: {det_subj}", COLORS.GREEN)
+    if det_chap:
+        print_colored(f"  [✓] Chapter auto-detected: {det_chap}", COLORS.GREEN)
+
+    group = det_grp
+    if not group and paper and syllabus_code:
+        subj_code = str(syllabus_code).split('.')[0].zfill(2)
+        conn_g = get_connection()
+        cur_g = conn_g.cursor()
+        cur_g.execute("SELECT `group` FROM subjects WHERE paper = %s AND chapter = %s LIMIT 1", (paper, subj_code))
+        row_g = cur_g.fetchone()
+        if row_g and row_g[0]:
+            group = str(row_g[0]).strip() or None
+        cur_g.close()
+        conn_g.close()
+
+    if paper and syllabus_code:
+        if group:
+            print_colored(f"  [✓] Group aligned with syllabus: {group}", COLORS.GREEN)
+        else:
+            group = None
+            print_colored("  [i] Group aligned with syllabus: None (no group set on subject)", COLORS.YELLOW)
+    else:
+        group = None
+
+    inst_prompt = f"Institution [{auto_institution}]: " if auto_institution else "Institution: "
+    institution = _prompt_field(inst_prompt) or auto_institution
+
+    lvl_prompt = (
+        f"Level [{auto_raw_level}] (e.g. '6' or 'Level 6 (Business Officer)'): "
+        if auto_raw_level
+        else "Level (e.g. '6' or 'Level 6 (Business Officer)'): "
+    )
+    raw_level = _prompt_field(lvl_prompt) or auto_raw_level
+    level, level_alias = split_level_and_alias(raw_level)
 
     print("\n  Exam type:")
     for i, (key, label) in enumerate(EXAM_TYPES, 1):
@@ -3747,8 +4112,11 @@ def add_question_interactive():
     else:
         exam_type = 'open'
 
-    subject = _prompt_field("Subject: ")
-    paper   = _prompt_field("Paper: ")
+    subj_prompt = f"Subject [{det_subj}]: " if det_subj else "Subject: "
+    subject = _prompt_field(subj_prompt) or det_subj or ''
+
+    chap_prompt = f"Chapter [{det_chap}]: " if det_chap else "Chapter: "
+    chapter = _prompt_field(chap_prompt) or det_chap or ''
 
     marks = _prompt_number("Marks (numeric, Enter to skip): ", default=None)
     marks_breakdown = _prompt_field(
@@ -3762,7 +4130,6 @@ def add_question_interactive():
             COLORS.YELLOW,
         )
 
-    chapter = _prompt_field("Chapter: ")
     q_num   = _prompt_field("Question Number: ")
 
     nep_raw = _prompt_multiline("nepali_transcription", "")
@@ -3770,9 +4137,6 @@ def add_question_interactive():
 
     eng_raw = _prompt_multiline("english_transcription", "")
     english = None if eng_raw in ('__SKIP__', '') else eng_raw
-
-    raw_level = _prompt_field("Level (e.g. '6' or 'Level 6 (Business Officer)'): ")
-    level, level_alias = split_level_and_alias(raw_level)
 
     notes_raw = _prompt_multiline("notes", "")
     notes = None if notes_raw in ('__SKIP__', '') else notes_raw
@@ -3782,32 +4146,95 @@ def add_question_interactive():
     gf = None if gf_raw in ('__SKIP__', '') else gf_raw
     penalty = _prompt_number("Penalty (default 0): ", default=0.0, kind='float')
 
-    # Auto-extract syllabus_code from chapter (in parens)
-    syllabus_code = None
-    if chapter:
-        codes = re.findall(r'\(([^)]+)\)', chapter)
-        if codes:
-            from .utils import normalize_syllabus_code
-            first_code = codes[0].split('&')[0].split(',')[0].strip()
-            syllabus_code = normalize_syllabus_code(first_code)
+    # ========== 3. Moodle Question-Type Specific Fields ==========
+    options = None
+    pairs = None
+    hints = None
+    fraction_correct = 100
+    fraction_wrong = -20
+    shuffle_answers = True
+    show_num_correct = False
+    correct_feedback = None
+    partially_correct_feedback = None
+    incorrect_feedback = None
+    feedback_true = None
+    feedback_false = None
+    response_lines = 15
+    attachments = 0
+    filetypes = '.doc,.docx,.pdf,.png,.jpg,.jpeg'
+    maxbytes = 2097152
+    grader_info = None
 
-    # ---- NEW: Auto-detect Group from Syllabus ----
-    auto_group = None
-    if paper and syllabus_code:
-        subj_code = str(syllabus_code).split('.')[0].zfill(2)
-        conn_g = get_connection()
-        cur_g = conn_g.cursor()
-        cur_g.execute("SELECT `group` FROM subjects WHERE paper = %s AND chapter = %s LIMIT 1", (paper, subj_code))
-        row_g = cur_g.fetchone()
-        if row_g and row_g[0]:
-            auto_group = row_g[0]
-        cur_g.close()
-        conn_g.close()
+    q_type_norm = (exam_type if False else locals().get('q_type') or locals().get('question_type') or 'essay')
+    if 'q_type' not in locals() and 'question_type' not in locals():
+        # Detect chosen question type from earlier menu choice if stored in a local variable
+        for _vname, _vval in list(locals().items()):
+            if _vname in ('essay', 'multichoice', 'truefalse', 'matching') and _vval is True:
+                q_type_norm = _vname
+                break
 
-    group_prompt = f"Group [{auto_group}]: " if auto_group else "Group: "
-    group = _prompt_field(group_prompt)
-    if not group and auto_group:
-        group = auto_group
+    if q_type_norm == 'multichoice':
+        print_colored("\n  ── Multichoice (Moodle) settings ──", COLORS.CYAN)
+        opts_list = []
+        idx_opt = 1
+        while True:
+            opt_txt = _prompt_field(f"Option {idx_opt} text (Enter to finish): ")
+            if not opt_txt:
+                break
+            frac_val = _prompt_number(
+                f"Option {idx_opt} grade % (e.g. 100 for correct, -20 or 0 for wrong, Enter for 0): ",
+                default=0.0,
+                kind='float',
+            )
+            fb_opt = _prompt_field(f"Option {idx_opt} feedback (Enter to skip): ") or None
+            opts_list.append({
+                'text': opt_txt,
+                'fraction': frac_val,
+                'feedback': fb_opt,
+            })
+            idx_opt += 1
+        if opts_list:
+            options = opts_list
+        shuffle_raw = (_prompt_field("Shuffle answers? (y/n, default y): ") or "").strip().lower()
+        shuffle_answers = False if shuffle_raw in ('n', 'no', '0', 'false') else True
+        show_num_raw = (_prompt_field("Show number of correct answers? (y/n, default n): ") or "").strip().lower()
+        show_num_correct = True if show_num_raw in ('y', 'yes', '1', 'true') else False
+        fraction_correct = _prompt_number("Default correct fraction % (default 100): ", default=100.0, kind='float')
+        fraction_wrong = _prompt_number("Default wrong fraction % (default -20): ", default=-20.0, kind='float')
+        correct_feedback = _prompt_field("Combined feedback for correct response (Enter to skip): ") or None
+        partially_correct_feedback = _prompt_field("Combined feedback for partially correct response (Enter to skip): ") or None
+        incorrect_feedback = _prompt_field("Combined feedback for incorrect response (Enter to skip): ") or None
+
+    elif q_type_norm == 'truefalse':
+        print_colored("\n  ── True/False (Moodle) settings ──", COLORS.CYAN)
+        feedback_true = _prompt_field("Feedback for True (Enter to skip): ") or None
+        feedback_false = _prompt_field("Feedback for False (Enter to skip): ") or None
+
+    elif q_type_norm == 'matching':
+        print_colored("\n  ── Matching (Moodle) settings ──", COLORS.CYAN)
+        pairs_list = []
+        idx_pair = 1
+        while True:
+            q_part = _prompt_field(f"Sub-question / stem {idx_pair} (Enter to finish): ")
+            if not q_part:
+                break
+            a_part = _prompt_field(f"Matching answer {idx_pair}: ")
+            pairs_list.append({'question': q_part, 'answer': a_part or ''})
+            idx_pair += 1
+        if pairs_list:
+            pairs = pairs_list
+        shuffle_raw = (_prompt_field("Shuffle matching choices? (y/n, default y): ") or "").strip().lower()
+        shuffle_answers = False if shuffle_raw in ('n', 'no', '0', 'false') else True
+
+    else:
+        print_colored("\n  ── Essay (Moodle) settings ──", COLORS.CYAN)
+        response_lines = int(_prompt_number("Response lines (default 15): ", default=15, kind='int'))
+        attachments = int(_prompt_number("Attachments allowed (default 0): ", default=0, kind='int'))
+        ft_in = _prompt_field(f"Accepted file types [{filetypes}]: ")
+        if ft_in:
+            filetypes = ft_in
+        gi_raw = _prompt_multiline("grader_info", "")
+        grader_info = None if gi_raw in ('__SKIP__', '') else gi_raw
 
     # ========== 3. Type-specific fields ==========
     options = pairs = hints = None
@@ -4830,28 +5257,182 @@ def update_question_interactive():
         # ---------- Special: syllabus_code ----------
         if field == 'syllabus_code':
             raw = input(color_text(
-                "New syllabus code (e.g. 06.03, or 'clear' to blank it): ",
+                "New syllabus code (e.g. 1.2 or 06.03, or 'clear' to blank it): ",
                 COLORS.MAGENTA)).strip()
             if raw.lower() == 'clear':
                 updates['syllabus_code'] = None; row['syllabus_code'] = None
                 print_colored("[✓] syllabus_code will be cleared.", COLORS.GREEN)
                 continue
-            if not re.match(r'^\d{2}\.\d{2}$', raw):
-                print_colored("[!] Must be two-digit.two-digit, e.g. '06.03'.",
+            m_code = re.search(r'(\d{1,2})\.(\d{1,2})', raw)
+            if not m_code:
+                print_colored("[!] Must contain subject.chapter, e.g. '1.2' or '06.03'.",
                               COLORS.RED)
                 continue
-            updates['syllabus_code'] = raw; row['syllabus_code'] = raw
-            print_colored(f"[✓] syllabus_code will be updated to {raw}",
+            norm_sc = f"{int(m_code.group(1)):02d}.{int(m_code.group(2)):02d}"
+            updates['syllabus_code'] = norm_sc; row['syllabus_code'] = norm_sc
+            print_colored(f"[✓] syllabus_code will be updated to {norm_sc}",
                           COLORS.GREEN)
-            old_chapter = row.get('chapter') or ''
-            new_chapter = re.sub(r'\([^)]*\)\s*$', f'({raw})', old_chapter)
-            if new_chapter != old_chapter:
-                updates['chapter'] = new_chapter; row['chapter'] = new_chapter
-                print_colored("[✓] chapter description updated to match.",
-                              COLORS.GREEN)
+            det_subj, det_chap, det_grp, _ = detect_subject_chapter_from_syllabus(
+                row.get('paper'), norm_sc
+            )
+            if det_subj:
+                updates['subject'] = det_subj; row['subject'] = det_subj
+                print_colored(f"[✓] subject auto-detected: {det_subj}", COLORS.GREEN)
+            if det_chap:
+                updates['chapter'] = det_chap; row['chapter'] = det_chap
+                print_colored(f"[✓] chapter auto-detected: {det_chap}", COLORS.GREEN)
+            else:
+                old_chapter = row.get('chapter') or ''
+                new_chapter = re.sub(r'\([^)]*\)\s*$', f'({norm_sc})', old_chapter)
+                if new_chapter != old_chapter:
+                    updates['chapter'] = new_chapter; row['chapter'] = new_chapter
+                    print_colored("[✓] chapter description updated to match.",
+                                  COLORS.GREEN)
+            aligned_grp = det_grp or None
+            updates['group'] = aligned_grp; row['group'] = aligned_grp
+            if aligned_grp:
+                print_colored(f"[✓] group aligned with syllabus: {aligned_grp}", COLORS.GREEN)
+            else:
+                print_colored("[i] group aligned with syllabus: None", COLORS.YELLOW)
             continue
 
-        # ---------- Special: level (auto-split) ----------
+        # ---------- Special: paper (select from syllabus + auto-detect) ----------
+        if field == 'paper':
+            cur_p = row.get('paper') or ''
+            picked = _pick_paper_interactive(
+                current_paper=cur_p,
+                allow_clear=True,
+                prompt_label="Choose paper (Enter to keep)",
+            )
+            if picked == '__SKIP__':
+                print_colored("[i] No change to paper.", COLORS.YELLOW)
+                continue
+            updates['paper'] = picked
+            row['paper'] = picked
+            print_colored(f"[✓] paper will be updated to: {picked or '(cleared)'}", COLORS.GREEN)
+
+            eff_code = updates.get('syllabus_code') or row.get('syllabus_code')
+            if picked and eff_code:
+                det_subj, det_chap, det_grp, norm_sc = detect_subject_chapter_from_syllabus(
+                    picked, eff_code
+                )
+                if norm_sc and 'syllabus_code' not in updates:
+                    updates['syllabus_code'] = norm_sc; row['syllabus_code'] = norm_sc
+                if det_subj:
+                    updates['subject'] = det_subj; row['subject'] = det_subj
+                    print_colored(f"[✓] subject auto-detected: {det_subj}", COLORS.GREEN)
+                if det_chap:
+                    updates['chapter'] = det_chap; row['chapter'] = det_chap
+                    print_colored(f"[✓] chapter auto-detected: {det_chap}", COLORS.GREEN)
+                aligned_grp = det_grp or None
+                updates['group'] = aligned_grp; row['group'] = aligned_grp
+                if aligned_grp:
+                    print_colored(f"[✓] group aligned with syllabus: {aligned_grp}", COLORS.GREEN)
+                else:
+                    print_colored("[i] group aligned with syllabus: None", COLORS.YELLOW)
+
+            # Auto-detect institution from DB/syllabus if available
+            det_inst = None
+            det_lvl = None
+            try:
+                from . import syllabus_config as SC
+                p_obj = next((p for p in (SC.get_papers(active_only=False) or [])
+                              if p.get('paper_key') == picked), None)
+                s_obj = next((s for s in (SC.get_syllabi(active_only=False) or [])
+                              if p_obj and s.get('id') == p_obj.get('syllabus_id')), None)
+                if s_obj and s_obj.get('level'):
+                    det_lvl = str(s_obj['level']).strip()
+                if not det_lvl:
+                    m_lvl = re.search(r'(?:^|[_-])l(\d+)(?:$|[_-])', str(picked).lower())
+                    if m_lvl:
+                        det_lvl = m_lvl.group(1)
+
+                conn_u = get_connection()
+                cur_u = conn_u.cursor()
+                cur_u.execute(
+                    """
+                    SELECT institution, COUNT(*) AS cnt
+                    FROM questions
+                    WHERE paper = %s
+                      AND institution IS NOT NULL
+                      AND TRIM(institution) != ''
+                    GROUP BY institution
+                    ORDER BY cnt DESC, MAX(id) DESC
+                    LIMIT 1
+                    """,
+                    (picked,),
+                )
+                r_u = cur_u.fetchone()
+                if r_u and r_u[0]:
+                    det_inst = r_u[0].strip()
+
+                if not det_inst and p_obj and p_obj.get('syllabus_id'):
+                    cur_u.execute(
+                        """
+                        SELECT q.institution, COUNT(*) AS cnt
+                        FROM questions q
+                        JOIN papers p ON q.paper = p.paper_key
+                        WHERE p.syllabus_id = %s
+                          AND q.institution IS NOT NULL
+                          AND TRIM(q.institution) != ''
+                        GROUP BY q.institution
+                        ORDER BY cnt DESC, MAX(q.id) DESC
+                        LIMIT 1
+                        """,
+                        (p_obj['syllabus_id'],),
+                    )
+                    r_us = cur_u.fetchone()
+                    if r_us and r_us[0]:
+                        det_inst = r_us[0].strip()
+
+                if not det_inst:
+                    cur_u.execute(
+                        """
+                        SELECT DISTINCT TRIM(institution)
+                        FROM questions
+                        WHERE institution IS NOT NULL
+                          AND TRIM(institution) != ''
+                        """
+                    )
+                    existing_u_insts = [r[0] for r in cur_u.fetchall() if r and r[0]]
+                    hay_u = set(
+                        re.findall(r'[a-z0-9]+', " ".join([
+                            str(picked or ''),
+                            str((p_obj or {}).get('paper_key') or ''),
+                            str((p_obj or {}).get('display_name') or ''),
+                            str((s_obj or {}).get('display_name') or ''),
+                        ]).lower())
+                    )
+                    for inst_n in existing_u_insts:
+                        inst_toks = set(re.findall(r'[a-z0-9]+', inst_n.lower()))
+                        meaningful_u = {
+                            t for t in inst_toks
+                            if len(t) >= 2 and t not in {'of', 'the', 'and', 'for', 'in', 'bank', 'limited', 'commission', 'service', 'public', 'nepal'}
+                        }
+                        if meaningful_u & hay_u:
+                            det_inst = inst_n
+                            break
+                cur_u.close()
+                conn_u.close()
+            except Exception:
+                pass
+
+            if det_inst and 'institution' not in updates:
+                updates['institution'] = det_inst; row['institution'] = det_inst
+                print_colored(f"[✓] institution auto-detected: {det_inst}", COLORS.GREEN)
+
+            if det_lvl and 'level' not in updates:
+                lvl_num, lvl_alias = split_level_and_alias(det_lvl)
+                if lvl_num is None:
+                    m_digits = re.search(r'\d+', str(det_lvl))
+                    if m_digits:
+                        lvl_num = int(m_digits.group(0))
+                if lvl_num is not None:
+                    updates['level'] = lvl_num; row['level'] = lvl_num
+                    print_colored(f"[✓] level auto-detected: {lvl_num}", COLORS.GREEN)
+            continue
+
+        # ---------- Special: type (rebuild groups on change) ----------
         if field == 'level':
             print(f"\nCurrent value: {color_text(current if current != '' else '(empty)', COLORS.BLUE)}")
             raw = input(color_text("New value (Enter to skip): ",
@@ -6271,6 +6852,16 @@ def _bulk_update_filtered():
                 except ValueError:
                     print_colored("[!] Must be a number.", COLORS.RED)
                     continue
+
+        elif field_name == 'paper':
+            picked = _pick_paper_interactive(
+                current_paper=None,
+                allow_clear=True,
+                prompt_label="Choose target paper",
+            )
+            if picked == '__SKIP__':
+                continue
+            new_value = picked
 
         else:  # text
             nv = input(color_text(

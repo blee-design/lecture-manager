@@ -38,16 +38,16 @@ def get_syllabus(syllabus_key):
     return row
 
 
-def add_syllabus(syllabus_key, display_name, level=None, description=None):
+def add_syllabus(syllabus_key, display_name, level=None, description=None, alias=None):
     conn = get_connection()
     cursor = conn.cursor()
     try:
         cursor.execute("SELECT COALESCE(MAX(display_order), 0) FROM syllabi")
         next_order = (cursor.fetchone()[0] or 0) + 10
         cursor.execute("""
-            INSERT INTO syllabi (syllabus_key, display_name, level, description, display_order)
-            VALUES (%s, %s, %s, %s, %s)
-        """, (syllabus_key, display_name, level, description, next_order))
+            INSERT INTO syllabi (syllabus_key, display_name, level, alias, description, display_order)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (syllabus_key, display_name, level, alias, description, next_order))
         conn.commit()
         return cursor.lastrowid
     except Exception as e:
@@ -58,7 +58,7 @@ def add_syllabus(syllabus_key, display_name, level=None, description=None):
 
 
 def update_syllabus(syllabus_id, **fields):
-    allowed = {'display_name', 'level', 'description', 'active', 'display_order', 'syllabus_key'}
+    allowed = {'display_name', 'level', 'alias', 'description', 'active', 'display_order', 'syllabus_key'}
     updates = {k: v for k, v in fields.items() if k in allowed}
     if not updates:
         return False
@@ -552,6 +552,7 @@ def export_syllabus(filepath, syllabus_id=None, verbose=True):
             "syllabus_key": syl["syllabus_key"],
             "display_name": syl["display_name"],
             "level": syl.get("level"),
+            "alias": syl.get("alias"),
             "description": syl.get("description"),
             "display_order": syl.get("display_order", 0),
             "papers": papers_out,
@@ -784,13 +785,65 @@ def import_syllabus(filepath, merge=True, target_syllabus_id=None,
              if s['syllabus_key'] == syllabus_key),
             None,
         )
+        syl_level = syl_spec.get("level")
+        syl_name = syl_spec.get("display_name", syllabus_key)
+        syl_alias = (syl_spec.get("alias") or "").strip() or None
+        if not syl_alias and syl_level is not None and str(syl_level).strip():
+            # Infer alias dynamically from existing DB syllabi/questions sharing this level
+            try:
+                conn_a = get_connection()
+                cur_a = conn_a.cursor()
+                cur_a.execute(
+                    """
+                    SELECT alias, COUNT(*) AS cnt
+                    FROM syllabi
+                    WHERE CAST(level AS CHAR) = %s
+                      AND alias IS NOT NULL
+                      AND TRIM(alias) != ''
+                    GROUP BY alias
+                    ORDER BY cnt DESC, id DESC
+                    LIMIT 1
+                    """,
+                    (str(syl_level).strip(),),
+                )
+                r_sa = cur_a.fetchone()
+                if r_sa and r_sa[0]:
+                    syl_alias = str(r_sa[0]).strip()
+                else:
+                    cur_a.execute(
+                        """
+                        SELECT alias, COUNT(*) AS cnt
+                        FROM questions
+                        WHERE CAST(level AS CHAR) = %s
+                          AND alias IS NOT NULL
+                          AND TRIM(alias) != ''
+                          AND LOWER(TRIM(alias)) != 'clear'
+                        GROUP BY alias
+                        ORDER BY cnt DESC, MAX(id) DESC
+                        LIMIT 1
+                        """,
+                        (str(syl_level).strip(),),
+                    )
+                    r_qa = cur_a.fetchone()
+                    if r_qa and r_qa[0]:
+                        syl_alias = str(r_qa[0]).strip()
+                cur_a.close()
+                conn_a.close()
+            except Exception:
+                pass
+        if not syl_alias and syl_name and " - " in str(syl_name):
+            tail_part = str(syl_name).split(" - ")[-1].strip()
+            if tail_part and tail_part.lower() != str(syl_name).strip().lower():
+                syl_alias = tail_part
+
         if existing_syl:
             syllabus_id = existing_syl['id']
             syllabi_existing += 1
             if update_existing:
                 upd = {}
-                for k, v in (('display_name',  syl_spec.get('display_name')),
-                             ('level',         syl_spec.get('level')),
+                for k, v in (('display_name',  syl_name),
+                             ('level',         syl_level),
+                             ('alias',         syl_alias),
                              ('description',   syl_spec.get('description')),
                              ('display_order', syl_spec.get('display_order'))):
                     if v is None:
@@ -802,9 +855,10 @@ def import_syllabus(filepath, merge=True, target_syllabus_id=None,
         else:
             syllabus_id = add_syllabus(
                 syllabus_key,
-                syl_spec.get("display_name", syllabus_key),
-                level=syl_spec.get("level"),
+                syl_name,
+                level=syl_level,
                 description=syl_spec.get("description"),
+                alias=syl_alias,
             )
             if not syllabus_id:
                 continue
