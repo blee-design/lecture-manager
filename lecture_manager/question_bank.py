@@ -4102,6 +4102,32 @@ def add_question_interactive():
     raw_level = _prompt_field(lvl_prompt) or auto_raw_level
     level, level_alias = split_level_and_alias(raw_level)
 
+    if paper:
+        try:
+            _conn_s = get_connection()
+            _cur_s = _conn_s.cursor()
+            _cur_s.execute(
+                """
+                SELECT s.alias, s.level
+                FROM papers p
+                JOIN syllabi s ON p.syllabus_id = s.id
+                WHERE p.paper_key = %s
+                LIMIT 1
+                """,
+                (paper,),
+            )
+            _s_row = _cur_s.fetchone()
+            _cur_s.close()
+            _conn_s.close()
+            if _s_row:
+                _syl_alias, _syl_level = _s_row[0], _s_row[1]
+                if _syl_alias is not None and str(_syl_alias).strip() != '':
+                    level_alias = str(_syl_alias).strip()
+                if _syl_level is not None and str(_syl_level).strip() != '':
+                    level = str(_syl_level).strip()
+        except Exception:
+            pass
+
     print("\n  Exam type:")
     for i, (key, label) in enumerate(EXAM_TYPES, 1):
         marker = " (default)" if key == 'open' else ""

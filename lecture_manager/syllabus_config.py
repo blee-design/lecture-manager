@@ -67,9 +67,32 @@ def update_syllabus(syllabus_id, **fields):
     cursor = conn.cursor()
     cursor.execute(f"UPDATE syllabi SET {sets} WHERE id = %s",
                    (*updates.values(), syllabus_id))
+    synced_q = 0
+    if ok and ('alias' in updates or 'level' in updates):
+        q_sets = []
+        q_params = []
+        if 'alias' in updates:
+            q_sets.append("alias = %s")
+            q_params.append(updates['alias'])
+        if 'level' in updates:
+            q_sets.append("level = %s")
+            q_params.append(updates['level'])
+
+        cursor.execute("SELECT paper_key FROM papers WHERE syllabus_id = %s", (syllabus_id,))
+        paper_keys = [r[0] for r in cursor.fetchall() if r and r[0]]
+
+        if paper_keys:
+            placeholders = ",".join(["%s"] * len(paper_keys))
+            cursor.execute(
+                f"UPDATE questions SET {', '.join(q_sets)} WHERE paper IN ({placeholders})",
+                (*q_params, *paper_keys),
+            )
+            synced_q = cursor.rowcount
+
     conn.commit()
-    ok = cursor.rowcount > 0
     cursor.close(); conn.close()
+    if synced_q:
+        print_colored(f"[✓] Synced {synced_q} linked question(s) with syllabus changes.", COLORS.GREEN)
     return ok
 
 
