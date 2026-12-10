@@ -6204,22 +6204,42 @@ def import_questions_txt():
             print_colored(f"[!] Skipping block: missing {', '.join(missing)}", COLORS.YELLOW)
             continue
 
+        from .utils import normalize_syllabus_code, looks_like_syllabus_code
+        syll_code = merged.get('syllabus_code')
+        if not syll_code and merged.get('chapter'):
+            _m = re.search(r'\(([^()]+)\)\s*$', str(merged.get('chapter')))
+            if _m and looks_like_syllabus_code(_m.group(1).strip()):
+                syll_code = normalize_syllabus_code(_m.group(1).strip())
+        elif syll_code and looks_like_syllabus_code(syll_code):
+            syll_code = normalize_syllabus_code(syll_code)
+
+        det_subj, det_chap = None, None
+        if merged.get('paper') and syll_code:
+            _det = detect_subject_chapter_from_syllabus(merged.get('paper'), syll_code)
+            if isinstance(_det, dict):
+                det_subj = _det.get('subject')
+                det_chap = _det.get('chapter')
+
         db_q = {
             'question_date': merged.get('date'),
             'institution': merged.get('institution'),
             'level': merged.get('level'),
-            'subject': merged.get('subject'),
+            'alias': merged.get('alias'),
+            'subject': det_subj or merged.get('subject'),
             'paper': merged.get('paper'),
             'group': merged.get('group'),
             'marks': merged.get('marks'),
             'marks_breakdown': merged.get('marks_breakdown'),
-            'chapter': merged.get('chapter'),
+            'chapter': det_chap or merged.get('chapter'),
+            'syllabus_code': syll_code,
             'question_number': merged.get('question_number'),
             'nepali_transcription': merged.get('nepali'),
             'english_transcription': merged.get('english'),
             'notes': merged.get('notes') or merged.get('note'),
             'feedback_true': merged.get('feedback_true'),
-            'feedback_false': merged.get('feedback_false')
+            'feedback_false': merged.get('feedback_false'),
+            'type': merged.get('type') or 'essay',
+            'exam_type': merged.get('exam_type') or 'open',
         }
         questions.append(db_q)
 
