@@ -678,22 +678,42 @@ class PomodoroApp:
                           row=0, column=0, sticky='ew', pady=(0, 8))
         tc.columnconfigure(0, weight=1)
 
-        self.time_label = tk.Label(tc, text="25:00",
-                                   bg=PALETTE['card'], fg=PALETTE['accent'],
-                                   font=('Helvetica Neue', 56, 'bold'))
-        self.time_label.grid(row=0, column=0, pady=(4, 6))
+        self.timer_canvas = tk.Canvas(
+            tc, width=220, height=220,
+            bg=PALETTE['card'], bd=0, highlightthickness=0
+        )
+        self.timer_canvas.grid(row=0, column=0, pady=(2, 6))
 
-        self.progress_bar = ttk.Progressbar(tc, orient='horizontal',
-                                            length=300, mode='determinate')
-        self.progress_bar.grid(row=1, column=0, pady=(0, 8), sticky='ew')
+        # Background track ring + active progress arc
+        self._ring_track = self.timer_canvas.create_oval(
+            14, 14, 206, 206,
+            outline=PALETTE['border'], width=10
+        )
+        self._ring_arc = self.timer_canvas.create_arc(
+            14, 14, 206, 206,
+            start=90, extent=0, style='arc',
+            outline=PALETTE['accent'], width=10
+        )
+        self._ring_time = self.timer_canvas.create_text(
+            110, 96, text="25:00",
+            fill=PALETTE['text'],
+            font=('Helvetica Neue', 38, 'bold')
+        )
+        self._ring_sub = self.timer_canvas.create_text(
+            110, 138, text="Ready to focus",
+            fill=PALETTE['text_muted'],
+            font=('Helvetica Neue', 10)
+        )
 
-        self.phase_label = tk.Label(tc, text="Work",
-                                    bg=PALETTE['card'], fg=PALETTE['text_muted'],
-                                    font=('Helvetica Neue', 11))
-        self.phase_label.grid(row=2, column=0, pady=(0, 8))
+        self.phase_label = tk.Label(
+            tc, text="Work",
+            bg=PALETTE['card'], fg=PALETTE['accent'],
+            font=('Helvetica Neue', 11, 'bold')
+        )
+        self.phase_label.grid(row=1, column=0, pady=(0, 6))
 
         ctrl = tk.Frame(tc, bg=PALETTE['card'])
-        ctrl.grid(row=3, column=0, pady=(0, 8))
+        ctrl.grid(row=2, column=0, pady=(0, 8))
         self.start_btn = ttk.Button(ctrl, text="▶  Start",
                                     style='Accent.TButton',
                                     command=self.start_timer)
@@ -712,7 +732,7 @@ class PomodoroApp:
 
         # Daily progress row
         daily = tk.Frame(tc, bg=PALETTE['card'])
-        daily.grid(row=4, column=0, sticky='ew', pady=(2, 2))
+        daily.grid(row=3, column=0, sticky='ew', pady=(2, 2))
         self.progress_label = tk.Label(daily, text="Today: 0 / 12",
                                        bg=PALETTE['card'], fg=PALETTE['text'],
                                        font=('Helvetica Neue', 10))
@@ -728,7 +748,7 @@ class PomodoroApp:
 
         # Inline stats strip (streak + week bar + month bar)
         stats = tk.Frame(tc, bg=PALETTE['card'])
-        stats.grid(row=5, column=0, sticky='ew', pady=(6, 2))
+        stats.grid(row=4, column=0, sticky='ew', pady=(6, 2))
 
         self.streak_label = tk.Label(stats, text="🔥 0-day",
                                      bg=PALETTE['card'],
@@ -772,15 +792,39 @@ class PomodoroApp:
         self.weekly_bar = ttk.Progressbar(left, mode='determinate')
         self.monthly_bar = ttk.Progressbar(left, mode='determinate')
 
-        # ---------- Session Type ----------
+        # ---------- Session Type (One-Click Pills) ----------
         _, stc = make_card(left, "📌  SESSION TYPE",
                            row=1, column=0, sticky='ew', pady=(0, 8))
         stc.columnconfigure(0, weight=1)
         self.type_var = tk.StringVar(value="study")
-        ttk.Combobox(stc, textvariable=self.type_var,
-                     state='readonly', values=SESSION_TYPES,
-                     height=10  # <-- Show 10 items, then scroll
-                     ).grid(row=0, column=0, sticky='ew')
+        self._type_pills = {}
+
+        pills_wrap = tk.Frame(stc, bg=PALETTE['card'])
+        pills_wrap.grid(row=0, column=0, sticky='ew')
+
+        def _refresh_type_pills(*_):
+            current = self.type_var.get()
+            for stype, btn in self._type_pills.items():
+                if stype == current:
+                    btn.config(bg=PALETTE['accent'], fg='white',
+                               activebackground=PALETTE['accent_hover'])
+                else:
+                    btn.config(bg=PALETTE['card_hover'], fg=PALETTE['text_muted'],
+                               activebackground=PALETTE['border'])
+
+        for idx, stype in enumerate(SESSION_TYPES):
+            btn = tk.Button(
+                pills_wrap, text=stype.capitalize(),
+                font=('Helvetica Neue', 9, 'bold'),
+                relief='flat', bd=0, padx=10, pady=5, cursor='hand2',
+                activeforeground='white',
+                command=lambda s=stype: self.type_var.set(s)
+            )
+            btn.pack(side='left', padx=(0, 5), pady=2)
+            self._type_pills[stype] = btn
+
+        self.type_var.trace_add('write', _refresh_type_pills)
+        _refresh_type_pills()
 
         # ---------- Current Task ----------
         _, tkc = make_card(left, "🎯  CURRENT TASK",
@@ -856,6 +900,21 @@ class PomodoroApp:
         add.grid(row=0, column=0, sticky='ew', pady=(0, 6))
         self.task_entry = ttk.Entry(add)
         self.task_entry.pack(side='left', fill='x', expand=True, padx=(0, 4))
+        self.task_entry.bind('<Return>', lambda e: self.add_task())
+
+        # Global shortcuts (ignored when typing in Entry/Text)
+        def _on_space(e):
+            if isinstance(e.widget, (tk.Entry, ttk.Entry, tk.Text, scrolledtext.ScrolledText, ttk.Spinbox)):
+                return
+            if self.timer_running and not self.paused:
+                self.pause_timer()
+            else:
+                self.start_timer()
+            return "break"
+
+        self.root.bind('<space>', _on_space)
+        self.root.bind('<Control-r>', lambda e: self.reset_timer())
+        self.root.bind('<Control-s>', lambda e: self.show_overall_stats())
         ttk.Button(add, text="➕", style='Ghost.TButton',
                    command=self.add_task).pack(side='left', padx=2)
         ttk.Button(add, text="📋", style='Ghost.TButton',
@@ -917,22 +976,18 @@ class PomodoroApp:
 
         head = tk.Frame(lc, bg=PALETTE['card'])
         head.grid(row=0, column=0, sticky='ew', pady=(0, 6))
-        self.edit_log_cb = ttk.Checkbutton(head, text="✏️ Edit",
-                                           variable=self.edit_log_var,
-                                           command=self.toggle_edit_mode)
-        self.edit_log_cb.pack(side='right')
+        tk.Label(head, text="Double-click an entry to edit",
+                 bg=PALETTE['card'], fg=PALETTE['text_muted'],
+                 font=('Helvetica Neue', 8)).pack(side='left')
+        ttk.Button(head, text="✏️ Edit Entry", style='Ghost.TButton',
+                   command=self.open_edit_log_dialog).pack(side='right')
 
         self.log_text = scrolledtext.ScrolledText(
             lc, height=8, wrap='word', state='disabled',
             bg=PALETTE['card_hover'], fg=PALETTE['text'],
-            relief='flat', borderwidth=0, padx=8, pady=6)
+            relief='flat', borderwidth=0, padx=8, pady=6, cursor='hand2')
         self.log_text.grid(row=1, column=0, sticky='nsew')
-
-        self.save_log_btn = ttk.Button(lc, text="💾  Save Log Changes",
-                                       style='Accent.TButton',
-                                       command=self.save_log_changes)
-        self.save_log_btn.grid(row=2, column=0, sticky='e', pady=(6, 0))
-        self.save_log_btn.grid_remove()
+        self.log_text.bind('<Double-Button-1>', self._on_log_double_click)
 
     # ---------- TASK MANAGEMENT (unchanged from original) ----------
     def load_tasks(self):
@@ -1290,6 +1345,210 @@ class PomodoroApp:
 
         if self.root.winfo_exists():
             messagebox.showinfo("Done", msg)
+
+    def _on_log_double_click(self, event=None):
+        """Detect the [#ID] of the clicked log block and open the structured editor."""
+        if not self.log:
+            return
+        try:
+            idx = self.log_text.index(f"@{event.x},{event.y}") if event else self.log_text.index("insert")
+            line_no = int(idx.split(".")[0])
+            for ln in range(line_no, 0, -1):
+                line_text = self.log_text.get(f"{ln}.0", f"{ln}.end")
+                m = re.match(r'^\[#(\d+)\]', line_text.strip())
+                if m:
+                    self.open_edit_log_dialog(log_id=int(m.group(1)))
+                    return
+                if line_text.strip().startswith("-" * 20) and ln < line_no:
+                    break
+        except Exception:
+            pass
+        self.open_edit_log_dialog()
+
+    def open_edit_log_dialog(self, log_id=None):
+        """Structured modal editor for study log entries (zero regex fragility)."""
+        if not self.log:
+            messagebox.showinfo("Study Log", "No study sessions logged yet.")
+            return
+
+        recent = self.log[:50]
+        entry_by_label = {}
+        entry_labels = []
+        default_label = None
+
+        for e in recent:
+            subj = e.get('subject') or 'No Subject'
+            stype = e.get('session_type') or 'study'
+            lbl = f"[#{e['id']}] {e['timestamp']} • {e['duration_min']}m • {subj} ({stype})"
+            entry_labels.append(lbl)
+            entry_by_label[lbl] = e
+            if log_id is not None and e['id'] == log_id:
+                default_label = lbl
+
+        if not default_label and entry_labels:
+            default_label = entry_labels[0]
+
+        # Load active subjects & tasks for clean dropdowns
+        conn = get_connection()
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT id, name FROM subjects WHERE active = 1 ORDER BY name")
+        subj_rows = cur.fetchall()
+        cur.close()
+        conn.close()
+
+        subj_name_to_id = {r['name']: r['id'] for r in subj_rows}
+        subj_options = ["(None)"] + [r['name'] for r in subj_rows]
+
+        task_label_to_id = {"(None)": None}
+        task_id_to_label = {}
+        task_options = ["(None)"]
+        for t in self.tasks:
+            tlbl = f"[P{t['priority']}] {self._resolve_task_text(t['task_text'])}"
+            task_options.append(tlbl)
+            task_label_to_id[tlbl] = t['id']
+            task_id_to_label[t['id']] = tlbl
+
+        win = tk.Toplevel(self.root)
+        win.title("✏️ Edit Study Log")
+        win.geometry("560x500")
+        win.configure(bg=PALETTE['bg'])
+        win.transient(self.root)
+        win.grab_set()
+
+        card = tk.Frame(win, bg=PALETTE['card'], padx=18, pady=16)
+        card.pack(fill='both', expand=True, padx=14, pady=14)
+        card.columnconfigure(1, weight=1)
+
+        def _lbl(row, text):
+            tk.Label(card, text=text, bg=PALETTE['card'], fg=PALETTE['text_muted'],
+                     font=('Helvetica Neue', 9, 'bold'), anchor='w'
+                     ).grid(row=row, column=0, sticky='w', pady=6, padx=(0, 12))
+
+        _lbl(0, "Log Entry")
+        entry_var = tk.StringVar(value=default_label)
+        entry_combo = ttk.Combobox(card, textvariable=entry_var, values=entry_labels, state='readonly')
+        entry_combo.grid(row=0, column=1, sticky='ew', pady=6)
+
+        _lbl(1, "Timestamp")
+        ts_var = tk.StringVar()
+        ttk.Entry(card, textvariable=ts_var).grid(row=1, column=1, sticky='ew', pady=6)
+
+        _lbl(2, "Duration (min)")
+        dur_var = tk.StringVar()
+        ttk.Spinbox(card, from_=1, to=300, textvariable=dur_var, width=10).grid(row=2, column=1, sticky='w', pady=6)
+
+        _lbl(3, "Session Type")
+        stype_var = tk.StringVar()
+        ttk.Combobox(card, textvariable=stype_var, values=SESSION_TYPES).grid(row=3, column=1, sticky='ew', pady=6)
+
+        _lbl(4, "Subject")
+        subj_var = tk.StringVar()
+        ttk.Combobox(card, textvariable=subj_var, values=subj_options, state='readonly').grid(row=4, column=1, sticky='ew', pady=6)
+
+        _lbl(5, "Task")
+        task_var = tk.StringVar()
+        ttk.Combobox(card, textvariable=task_var, values=task_options, state='readonly').grid(row=5, column=1, sticky='ew', pady=6)
+
+        _lbl(6, "Notes")
+        notes_box = scrolledtext.ScrolledText(
+            card, height=5, wrap='word',
+            bg=PALETTE['card_hover'], fg=PALETTE['text'],
+            insertbackground=PALETTE['text'], relief='flat', borderwidth=0, padx=8, pady=6
+        )
+        notes_box.grid(row=6, column=1, sticky='nsew', pady=6)
+        card.rowconfigure(6, weight=1)
+
+        active_id = {'id': None}
+
+        def _populate(*_):
+            e = entry_by_label.get(entry_var.get())
+            if not e:
+                return
+            active_id['id'] = e['id']
+            ts_var.set(e['timestamp'])
+            dur_var.set(str(e['duration_min']))
+            stype_var.set(e.get('session_type') or 'study')
+            s_val = e.get('subject') or "(None)"
+            if s_val not in subj_options:
+                subj_options.append(s_val)
+            subj_var.set(s_val)
+            tid = e.get('task_id')
+            task_var.set(task_id_to_label.get(tid, "(None)"))
+            notes_box.delete("1.0", tk.END)
+            notes_box.insert("1.0", e.get('notes') or "")
+
+        entry_combo.bind('<<ComboboxSelected>>', _populate)
+        _populate()
+
+        def _save():
+            eid = active_id['id']
+            if not eid:
+                return
+            ts_str = ts_var.get().strip()
+            try:
+                datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
+                dur_val = int(dur_var.get().strip())
+                if dur_val <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Invalid Input",
+                                     "Enter a valid timestamp (YYYY-MM-DD HH:MM:SS) and positive duration.",
+                                     parent=win)
+                return
+
+            stype_val = stype_var.get().strip() or 'study'
+            s_choice = subj_var.get()
+            subj_val = None if s_choice == "(None)" else s_choice
+            subj_id_val = subj_name_to_id.get(subj_val) if subj_val else None
+            t_id_val = task_label_to_id.get(task_var.get())
+            notes_val = notes_box.get("1.0", tk.END).strip() or None
+
+            c = get_connection()
+            cur2 = c.cursor()
+            cur2.execute("""
+                UPDATE pomodoro_log
+                SET timestamp = %s, duration_min = %s, subject = %s, subject_id = %s,
+                    notes = %s, task_id = %s, session_type = %s
+                WHERE id = %s
+            """, (ts_str, dur_val, subj_val, subj_id_val, notes_val, t_id_val, stype_val, eid))
+            c.commit()
+            cur2.close()
+            c.close()
+
+            self.log = self.load_log()
+            self.today_count = self.count_today_pomodoros()
+            self.refresh_log()
+            self.update_progress()
+            self.refresh_badges()
+            win.destroy()
+
+        def _delete():
+            eid = active_id['id']
+            if not eid:
+                return
+            if not messagebox.askyesno("Delete Log Entry",
+                                       f"Permanently delete log entry #{eid}?",
+                                       parent=win):
+                return
+            c = get_connection()
+            cur2 = c.cursor()
+            cur2.execute("DELETE FROM pomodoro_log WHERE id = %s", (eid,))
+            c.commit()
+            cur2.close()
+            c.close()
+
+            self.log = self.load_log()
+            self.today_count = self.count_today_pomodoros()
+            self.refresh_log()
+            self.update_progress()
+            self.refresh_badges()
+            win.destroy()
+
+        btns = tk.Frame(card, bg=PALETTE['card'])
+        btns.grid(row=7, column=0, columnspan=2, sticky='ew', pady=(12, 0))
+        ttk.Button(btns, text="🗑 Delete", style='Ghost.TButton', command=_delete).pack(side='left')
+        ttk.Button(btns, text="Cancel", style='Ghost.TButton', command=win.destroy).pack(side='right', padx=(6, 0))
+        ttk.Button(btns, text="💾 Save Changes", style='Accent.TButton', command=_save).pack(side='right')
 
     def toggle_edit_mode(self):
         """Enable/disable editing of the study log."""
@@ -1818,8 +2077,17 @@ class PomodoroApp:
                 if task['completed']:
                     print_colored(f"  [Task Selected] '{task['task_text']}' (Completed ✓)", COLORS.YELLOW)
                 else:
-                    label = f"[P{task['priority']}] {task['task_text']}"
+                    resolved = self._resolve_task_text(task['task_text'])
+                    # Auto-sync matching subject if this is a syllabus task
+                    for lbl, cname in self._subject_label_to_name.items():
+                        if cname and cname in resolved and self.subject_var.get() != lbl:
+                            self.subject_var.set(lbl)
+                            self.update_task_combo()
+                            break
+
+                    label = f"[P{task['priority']}] {resolved}"
                     self.task_var.set(label)
+                    self.current_task_id = task['id']
 
                     # --- New Terminal Output ---
                     print_colored(f"  🎯 Task Selected: {label}", COLORS.GREEN)
@@ -2524,21 +2792,58 @@ class PomodoroApp:
         conn.close()
 
     def update_display(self):
-        if not self.root.winfo_exists(): return
-        mins = self.remaining_seconds // 60
-        secs = self.remaining_seconds % 60
-        self.time_label.config(text=f"{mins:02d}:{secs:02d}")
-        # Update progress bar
-        total_seconds = 0
+        if not self.root.winfo_exists():
+            return
+
         if self.current_phase == "work":
             total_seconds = self.config["work_min"] * 60
+            phase_color = PALETTE['accent']
+            phase_name = "Work"
         elif self.current_phase == "short_break":
             total_seconds = self.config["short_break_min"] * 60
+            phase_color = PALETTE['success']
+            phase_name = "Short Break"
         else:
             total_seconds = self.config["long_break_min"] * 60
-        if total_seconds > 0:
-            progress = ((total_seconds - self.remaining_seconds) / total_seconds) * 100
-            self.progress_bar['value'] = progress
+            phase_color = PALETTE['info']
+            phase_name = "Long Break"
+
+        # Show configured work duration cleanly when idle
+        display_secs = (
+            total_seconds
+            if (not self.timer_running and not self.paused and self.remaining_seconds == 0)
+            else self.remaining_seconds
+        )
+        mins, secs = divmod(max(0, display_secs), 60)
+        time_str = f"{mins:02d}:{secs:02d}"
+
+        # Progress arc (-360 sweeps clockwise from 12 o'clock)
+        if total_seconds > 0 and (self.timer_running or self.paused or self.remaining_seconds > 0):
+            ratio = max(0.0, min(1.0, (total_seconds - display_secs) / total_seconds))
+        else:
+            ratio = 0.0
+        extent = -360.0 * ratio
+
+        if self.paused:
+            ring_color = PALETTE['warning']
+            sub_text = "⏸ Paused"
+            self.root.title(f"⏸ {time_str} • {phase_name} — Pomodoro")
+        elif self.timer_running:
+            ring_color = phase_color
+            end_at = (datetime.now() + timedelta(seconds=display_secs)).strftime("%I:%M %p").lstrip("0")
+            sub_text = f"Ends at {end_at}"
+            self.root.title(f"▶ {time_str} • {phase_name} — Pomodoro")
+        else:
+            ring_color = phase_color
+            cycle_total = max(1, self.config.get("cycles_before_long", 4))
+            cycle_pos = (self.cycles_completed % cycle_total) + 1
+            sub_text = f"Cycle {cycle_pos}/{cycle_total} • Ready"
+            self.root.title("🍅 Pomodoro Study Timer")
+
+        self.timer_canvas.itemconfig(self._ring_arc, extent=extent, outline=ring_color)
+        self.timer_canvas.itemconfig(self._ring_time, text=time_str)
+        self.timer_canvas.itemconfig(self._ring_sub, text=sub_text)
+        self.phase_label.config(text=phase_name, fg=ring_color)
 
     def update_progress(self):
         if not self.root.winfo_exists(): return
