@@ -32,6 +32,8 @@ DEFAULT_SETTINGS = [
      "Port number for the Flask web interface"),
     ("web_debug", False, "Web & Question Bank", "bool",
      "Enable Flask debug mode"),
+    ("web_read_only", True, "Web & Question Bank", "bool",
+     "Block write/edit routes in the web interface (read-only mode)"),
     ("default_exam_type", "Open", "Web & Question Bank", "str",
      "Default exam type when adding questions"),
     ("video_compress_height", 480, "Media & Paths", "int",

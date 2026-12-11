@@ -35,6 +35,7 @@ from .utils import print_colored, COLORS
 from . import syllabus_config as SC
 from functools import wraps
 from .storage_manager import get_record_storage_state
+from .app_config import get_setting, reload_settings_cache
 
 # ===== PLAYBACK CONFIGURATION =====
 PLAYBACK_SOURCE = 'mirror_only'   # Change this to your preference
@@ -79,6 +80,16 @@ app.secret_key = os.urandom(24)
 # ============================================================
 WEB_READ_ONLY = True
 
+
+def is_web_read_only():
+    """Return live web_read_only flag from app_settings (fallback to WEB_READ_ONLY)."""
+    try:
+        reload_settings_cache()
+        return bool(get_setting('web_read_only', WEB_READ_ONLY))
+    except Exception:
+        return WEB_READ_ONLY
+
+
 _READONLY_MSG = (
     "This web interface is read-only. "
     "To modify data, open a terminal and run `lecture-manager` "
@@ -86,10 +97,10 @@ _READONLY_MSG = (
 )
 
 def readonly_guard(f):
-    """Block a write endpoint when WEB_READ_ONLY is enabled."""
+    """Block a write endpoint when web_read_only is enabled."""
     @wraps(f)
     def wrapper(*args, **kwargs):
-        if WEB_READ_ONLY:
+        if is_web_read_only():
             if request.method == 'GET':
                 flash(_READONLY_MSG, 'warning')
                 return redirect(request.referrer or url_for('index'))
@@ -312,7 +323,7 @@ def get_all_youtube_records():
 
 @app.context_processor
 def _inject_readonly_flag():
-    return {'config_web_read_only': WEB_READ_ONLY}
+    return {'config_web_read_only': is_web_read_only()}
 
 @app.context_processor
 def _inject_syllabus_helpers():
@@ -1480,7 +1491,7 @@ def converter_export():
 def run_web_server(host='127.0.0.1', port=5000, debug=False):
     try:
         print_colored(f"[i] Starting web server on {host}:{port} (debug={debug})", COLORS.BLUE)
-        app.run(host=host, port=port, debug=debug, threaded=True)
+        app.run(host=host, port=port, debug=debug, use_reloader=False, threaded=True)
     except OSError as e:
         if "Address already in use" in str(e):
             print_colored(f"[!] Port {port} is already in use.", COLORS.RED)
