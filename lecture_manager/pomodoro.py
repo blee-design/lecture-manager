@@ -1413,7 +1413,16 @@ class PomodoroApp:
         win.geometry("560x500")
         win.configure(bg=PALETTE['bg'])
         win.transient(self.root)
-        win.grab_set()
+
+        def _safe_grab():
+            if win.winfo_exists():
+                try:
+                    win.wait_visibility()
+                    win.grab_set()
+                except tk.TclError:
+                    pass
+
+        win.after(10, _safe_grab)
 
         card = tk.Frame(win, bg=PALETTE['card'], padx=18, pady=16)
         card.pack(fill='both', expand=True, padx=14, pady=14)
@@ -2904,6 +2913,8 @@ class PomodoroApp:
         win.resizable(False, False)
         win.configure(bg="#1e2a3a")
         win.transient(self.root)
+        win.update_idletasks()
+        win.wait_visibility()
         win.grab_set()
 
         outer = ttk.LabelFrame(win, text="⚙️ Settings", padding="15")
