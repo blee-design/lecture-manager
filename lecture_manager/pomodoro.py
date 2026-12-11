@@ -1393,29 +1393,37 @@ class PomodoroApp:
         if not default_label and entry_labels:
             default_label = entry_labels[0]
 
-        # Load active subjects & tasks for clean dropdowns
+        # Load syllabi + subjects grouped by syllabus & paper (just like Pomodoro's main UI)
+        from collections import OrderedDict
         conn = get_connection()
         cur = conn.cursor(dictionary=True)
-        cur.execute("SELECT id, name FROM subjects WHERE active = 1 ORDER BY name")
+        cur.execute("""
+            SELECT s.id, s.name,
+                   p.paper_key, p.display_name AS paper_display,
+                   sy.display_name AS syllabus_display
+            FROM subjects s
+            JOIN papers p   ON p.paper_key = s.paper
+            JOIN syllabi sy ON sy.id = p.syllabus_id
+            WHERE s.active = 1 AND p.active = 1 AND sy.active = 1
+            ORDER BY sy.display_order, sy.display_name,
+                     p.display_order, p.display_name,
+                     s.chapter, s.name
+        """)
         subj_rows = cur.fetchall()
         cur.close()
         conn.close()
 
-        subj_name_to_id = {r['name']: r['id'] for r in subj_rows}
-        subj_options = ["(None)"] + [r['name'] for r in subj_rows]
-
-        task_label_to_id = {"(None)": None}
-        task_id_to_label = {}
-        task_options = ["(None)"]
-        for t in self.tasks:
-            tlbl = f"[P{t['priority']}] {self._resolve_task_text(t['task_text'])}"
-            task_options.append(tlbl)
-            task_label_to_id[tlbl] = t['id']
-            task_id_to_label[t['id']] = tlbl
+        syll_list = list(OrderedDict.fromkeys(r['syllabus_display'] for r in subj_rows))
+        subj_name_to_syll = {}
+        subj_name_to_id = {}
+        for r in subj_rows:
+            subj_name_to_syll.setdefault(r['name'], r['syllabus_display'])
+            subj_name_to_id.setdefault(r['name'], r['id'])
 
         win = tk.Toplevel(self.root)
         win.title("✏️ Edit Study Log")
-        win.geometry("560x500")
+        win.geometry("580x560")
+        win.minsize(520, 500)
         win.configure(bg=PALETTE['bg'])
         win.transient(self.root)
 
@@ -1436,43 +1444,134 @@ class PomodoroApp:
         def _lbl(row, text):
             tk.Label(card, text=text, bg=PALETTE['card'], fg=PALETTE['text_muted'],
                      font=('Helvetica Neue', 9, 'bold'), anchor='w'
-                     ).grid(row=row, column=0, sticky='w', pady=6, padx=(0, 12))
+                     ).grid(row=row, column=0, sticky='w', pady=5, padx=(0, 12))
 
         _lbl(0, "Log Entry")
         entry_var = tk.StringVar(value=default_label)
         entry_combo = ttk.Combobox(card, textvariable=entry_var, values=entry_labels, state='readonly')
-        entry_combo.grid(row=0, column=1, sticky='ew', pady=6)
+        entry_combo.grid(row=0, column=1, sticky='ew', pady=5)
 
         _lbl(1, "Timestamp")
         ts_var = tk.StringVar()
-        ttk.Entry(card, textvariable=ts_var).grid(row=1, column=1, sticky='ew', pady=6)
+        ttk.Entry(card, textvariable=ts_var).grid(row=1, column=1, sticky='ew', pady=5)
 
         _lbl(2, "Duration (min)")
         dur_var = tk.StringVar()
-        ttk.Spinbox(card, from_=1, to=300, textvariable=dur_var, width=10).grid(row=2, column=1, sticky='w', pady=6)
+        ttk.Spinbox(card, from_=1, to=300, textvariable=dur_var, width=10).grid(row=2, column=1, sticky='w', pady=5)
 
         _lbl(3, "Session Type")
         stype_var = tk.StringVar()
-        ttk.Combobox(card, textvariable=stype_var, values=SESSION_TYPES).grid(row=3, column=1, sticky='ew', pady=6)
+        ttk.Combobox(card, textvariable=stype_var, values=SESSION_TYPES).grid(row=3, column=1, sticky='ew', pady=5)
 
-        _lbl(4, "Subject")
+        _lbl(4, "Syllabus")
+        syll_var = tk.StringVar()
+        syll_combo = ttk.Combobox(card, textvariable=syll_var, values=syll_list, state='readonly')
+        syll_combo.grid(row=4, column=1, sticky='ew', pady=5)
+
+        _lbl(5, "Subject")
         subj_var = tk.StringVar()
-        ttk.Combobox(card, textvariable=subj_var, values=subj_options, state='readonly').grid(row=4, column=1, sticky='ew', pady=6)
+        subj_combo = ttk.Combobox(card, textvariable=subj_var, state='readonly')
+        subj_combo.grid(row=5, column=1, sticky='ew', pady=5)
 
-        _lbl(5, "Task")
+        _lbl(6, "Task")
         task_var = tk.StringVar()
-        ttk.Combobox(card, textvariable=task_var, values=task_options, state='readonly').grid(row=5, column=1, sticky='ew', pady=6)
+        task_combo = ttk.Combobox(card, textvariable=task_var, state='readonly')
+        task_combo.grid(row=6, column=1, sticky='ew', pady=5)
 
-        _lbl(6, "Notes")
+        _lbl(7, "Notes")
         notes_box = scrolledtext.ScrolledText(
             card, height=5, wrap='word',
             bg=PALETTE['card_hover'], fg=PALETTE['text'],
             insertbackground=PALETTE['text'], relief='flat', borderwidth=0, padx=8, pady=6
         )
-        notes_box.grid(row=6, column=1, sticky='nsew', pady=6)
-        card.rowconfigure(6, weight=1)
+        notes_box.grid(row=7, column=1, sticky='nsew', pady=5)
+        card.rowconfigure(7, weight=1)
 
         active_id = {'id': None}
+        modal_subj_map = {}   # display_label -> (id, canonical_name)
+        modal_task_map = {"(None)": None}
+
+        def _refresh_modal_subjects(preserve_name=None):
+            modal_subj_map.clear()
+            sel_syll = syll_var.get()
+            by_paper = OrderedDict()
+            for r in subj_rows:
+                if sel_syll and r['syllabus_display'] != sel_syll:
+                    continue
+                by_paper.setdefault(r['paper_key'], {
+                    'display': r['paper_display'],
+                    'subjects': [],
+                })['subjects'].append(r)
+
+            opts = ["(None)"]
+            chosen_lbl = "(None)"
+            for _, bucket in by_paper.items():
+                opts.append(f"── {bucket['display']} ──")
+                for idx, s in enumerate(bucket['subjects'], 1):
+                    bare = _strip_number_prefix(s['name'])
+                    lbl = f"   {idx:>2}. {bare}"
+                    opts.append(lbl)
+                    modal_subj_map[lbl] = (s['id'], s['name'])
+                    if preserve_name and s['name'] == preserve_name:
+                        chosen_lbl = lbl
+
+            if preserve_name and chosen_lbl == "(None)":
+                opts.append(preserve_name)
+                modal_subj_map[preserve_name] = (subj_name_to_id.get(preserve_name), preserve_name)
+                chosen_lbl = preserve_name
+
+            subj_combo['values'] = opts
+            subj_var.set(chosen_lbl)
+            _refresh_modal_tasks()
+
+        def _refresh_modal_tasks(preserve_task_id=None):
+            modal_task_map.clear()
+            modal_task_map["(None)"] = None
+            opts = ["(None)"]
+
+            sel_lbl = subj_var.get()
+            sel_info = modal_subj_map.get(sel_lbl)
+            sel_subj = sel_info[1] if sel_info else (None if sel_lbl == "(None)" else sel_lbl)
+
+            chosen_task = "(None)"
+            for t in self.tasks:
+                raw_text = t['task_text']
+                resolved = self._resolve_task_text(raw_text)
+                is_syll_task = raw_text.startswith('Pretest') or bool(re.match(r'^P\d+-', raw_text))
+                if sel_subj and is_syll_task and sel_subj not in resolved:
+                    if preserve_task_id is None or t['id'] != preserve_task_id:
+                        continue
+                tlbl = f"[P{t['priority']}] {resolved}"
+                opts.append(tlbl)
+                modal_task_map[tlbl] = t['id']
+                if preserve_task_id is not None and t['id'] == preserve_task_id:
+                    chosen_task = tlbl
+
+            task_combo['values'] = opts
+            if preserve_task_id is not None:
+                task_var.set(chosen_task)
+            elif task_var.get() not in opts:
+                task_var.set("(None)")
+
+        def _on_modal_syll_change(_e=None):
+            _refresh_modal_subjects()
+
+        def _on_modal_subj_change(_e=None):
+            lbl = subj_var.get()
+            if lbl and lbl.startswith("──"):
+                vals = list(subj_combo['values'])
+                try:
+                    i = vals.index(lbl)
+                    for v in vals[i + 1:]:
+                        if not v.startswith("──"):
+                            subj_var.set(v)
+                            break
+                except ValueError:
+                    pass
+            _refresh_modal_tasks()
+
+        syll_combo.bind('<<ComboboxSelected>>', _on_modal_syll_change)
+        subj_combo.bind('<<ComboboxSelected>>', _on_modal_subj_change)
 
         def _populate(*_):
             e = entry_by_label.get(entry_var.get())
@@ -1482,12 +1581,14 @@ class PomodoroApp:
             ts_var.set(e['timestamp'])
             dur_var.set(str(e['duration_min']))
             stype_var.set(e.get('session_type') or 'study')
-            s_val = e.get('subject') or "(None)"
-            if s_val not in subj_options:
-                subj_options.append(s_val)
-            subj_var.set(s_val)
-            tid = e.get('task_id')
-            task_var.set(task_id_to_label.get(tid, "(None)"))
+
+            s_val = e.get('subject') or ""
+            target_syll = subj_name_to_syll.get(s_val) or self.syllabus_var.get() or (syll_list[0] if syll_list else "")
+            if target_syll:
+                syll_var.set(target_syll)
+            _refresh_modal_subjects(preserve_name=s_val or None)
+            _refresh_modal_tasks(preserve_task_id=e.get('task_id'))
+
             notes_box.delete("1.0", tk.END)
             notes_box.insert("1.0", e.get('notes') or "")
 
@@ -1512,9 +1613,14 @@ class PomodoroApp:
 
             stype_val = stype_var.get().strip() or 'study'
             s_choice = subj_var.get()
-            subj_val = None if s_choice == "(None)" else s_choice
-            subj_id_val = subj_name_to_id.get(subj_val) if subj_val else None
-            t_id_val = task_label_to_id.get(task_var.get())
+            if s_choice in ("(None)", "") or s_choice.startswith("──"):
+                subj_val, subj_id_val = None, None
+            elif s_choice in modal_subj_map:
+                subj_id_val, subj_val = modal_subj_map[s_choice]
+            else:
+                subj_val = s_choice
+                subj_id_val = subj_name_to_id.get(subj_val)
+            t_id_val = modal_task_map.get(task_var.get())
             notes_val = notes_box.get("1.0", tk.END).strip() or None
 
             c = get_connection()
@@ -1559,7 +1665,7 @@ class PomodoroApp:
             win.destroy()
 
         btns = tk.Frame(card, bg=PALETTE['card'])
-        btns.grid(row=7, column=0, columnspan=2, sticky='ew', pady=(12, 0))
+        btns.grid(row=8, column=0, columnspan=2, sticky='ew', pady=(12, 0))
         ttk.Button(btns, text="🗑 Delete", style='Ghost.TButton', command=_delete).pack(side='left')
         ttk.Button(btns, text="Cancel", style='Ghost.TButton', command=win.destroy).pack(side='right', padx=(6, 0))
         ttk.Button(btns, text="💾 Save Changes", style='Accent.TButton', command=_save).pack(side='right')
@@ -2914,13 +3020,21 @@ class PomodoroApp:
         """Open Pomodoro settings in a modal dialog."""
         win = tk.Toplevel(self.root)
         win.title("⚙️ Pomodoro Settings")
-        win.geometry("400x420")
-        win.resizable(False, False)
-        win.configure(bg="#1e2a3a")
+        win.geometry("480x500")
+        win.minsize(440, 460)
+        win.resizable(True, True)
+        win.configure(bg=PALETTE['bg'])
         win.transient(self.root)
-        win.update_idletasks()
-        win.wait_visibility()
-        win.grab_set()
+
+        def _safe_grab():
+            if win.winfo_exists():
+                try:
+                    win.wait_visibility()
+                    win.grab_set()
+                except tk.TclError:
+                    pass
+
+        win.after(10, _safe_grab)
 
         outer = ttk.LabelFrame(win, text="⚙️ Settings", padding="15")
         outer.pack(fill=tk.BOTH, expand=True, padx=15, pady=15)
@@ -2952,11 +3066,6 @@ class PomodoroApp:
         _add("Weekly goal (hours):", d_weekly)
         _add("Monthly goal (hours):", d_month)
 
-        d_types = tk.StringVar(value=", ".join(get_session_types()))
-        ttk.Label(outer, text="Session types:").grid(row=row, column=0, sticky=tk.W, pady=4, padx=(0, 15))
-        ttk.Entry(outer, textvariable=d_types, width=26).grid(row=row, column=1, sticky=tk.EW, pady=4)
-        row += 1
-
         def save_and_close():
             try:
                 work   = int(d_work.get())
@@ -2984,15 +3093,14 @@ class PomodoroApp:
             })
             self.save_config(self.config)
 
-            new_types = [t.strip() for t in d_types.get().split(",") if t.strip()]
-            if new_types:
-                global SESSION_TYPES
-                set_setting("pomodoro_session_types", new_types)
-                SESSION_TYPES = new_types
-
-            # Live-update anything the timer shows
-            if not self.timer_running:
-                self.remaining_seconds = work * 60
+            # Live-update anything the timer shows (respecting current phase & pause state)
+            if not self.timer_running and not self.paused:
+                if self.current_phase == "work":
+                    self.remaining_seconds = work * 60
+                elif self.current_phase == "short_break":
+                    self.remaining_seconds = short * 60
+                else:
+                    self.remaining_seconds = long_ * 60
                 self.update_display()
             self.daily_bar['maximum'] = goal
             self.daily_bar['value'] = self.today_count
@@ -3028,8 +3136,13 @@ class PomodoroApp:
                 "monthly_goal_hours": int(self.monthly_goal_var.get()),
             })
             self.save_config(self.config)
-            if not self.timer_running:
-                self.remaining_seconds = work * 60
+            if not self.timer_running and not self.paused:
+                if self.current_phase == "work":
+                    self.remaining_seconds = work * 60
+                elif self.current_phase == "short_break":
+                    self.remaining_seconds = short * 60
+                else:
+                    self.remaining_seconds = long_ * 60
                 self.update_display()
             self.daily_bar['maximum'] = goal
             self.daily_bar['value'] = self.today_count
