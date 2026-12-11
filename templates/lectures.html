@@ -23,7 +23,7 @@
           <!-- Paper Filter -->
           <div class="mb-3">
             <label class="form-label small text-muted fw-bold mb-1">Paper</label>
-            <select name="paper" class="form-select form-select-sm">
+            <select name="paper" id="paperFilter" class="form-select form-select-sm">
               <option value="">All Papers</option>
               {% for s_name, s_papers in papers_by_syllabus.items() %}
                 <optgroup label="{{ s_name }}">
@@ -52,10 +52,10 @@
                     <input type="text" name="syllabus" value="{{ syllabus or '' }}" class="form-control form-control-sm" placeholder="Syllabus ID (e.g. 04.02)">
                   </div>
                   <div class="mb-2">
-                    <select name="subject" class="form-select form-select-sm">
+                    <select name="subject" id="subjectFilter" class="form-select form-select-sm">
                       <option value="">All Subjects</option>
                       {% for p_key, subjs in subjects_by_paper.items() %}
-                        <optgroup label="{{ paper_names.get(p_key, p_key) }}">
+                        <optgroup label="{{ paper_names.get(p_key, p_key) }}" data-paper="{{ p_key }}">
                           {% for s in subjs %}
                             <option value="{{ s.name }}" {% if subject == s.name %}selected{% endif %}>{{ s.name }}</option>
                           {% endfor %}
@@ -242,4 +242,32 @@
   </div>
 </div>
 
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const paperSelect = document.getElementById('paperFilter');
+  const subjectSelect = document.getElementById('subjectFilter');
+  if (!paperSelect || !subjectSelect) return;
+
+  const allGroups = Array.from(subjectSelect.querySelectorAll('optgroup'));
+
+  function filterSubjectsByPaper() {
+    const selectedPaper = paperSelect.value;
+    const prevSubject = subjectSelect.value;
+
+    subjectSelect.innerHTML = '<option value="">All Subjects</option>';
+
+    allGroups.forEach(function (grp) {
+      if (!selectedPaper || grp.dataset.paper === selectedPaper) {
+        subjectSelect.appendChild(grp.cloneNode(true));
+      }
+    });
+
+    const hasPrev = Array.from(subjectSelect.options).some(opt => opt.value === prevSubject);
+    subjectSelect.value = hasPrev ? prevSubject : '';
+  }
+
+  paperSelect.addEventListener('change', filterSubjectsByPaper);
+  filterSubjectsByPaper();
+});
+</script>
 {% endblock %}
