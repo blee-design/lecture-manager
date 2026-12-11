@@ -1074,3 +1074,405 @@ def create_exam_html(questions, output_file, verbose=False, time_minutes=90, pas
     with open(output_file, 'w', encoding='utf-8') as f:
         f.write(html_template)
     log(f"Exam HTML file created: {output_file}", "SUCCESS", verbose)
+
+
+def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
+                    full_marks=None, lang='both'):
+    """
+    Generate a printable, 100% text-based (vector) A4 exam question paper PDF
+    using WeasyPrint, grouped by Group -> Subject -> Chapter.
+    """
+    try:
+        from weasyprint import HTML
+    except ImportError as exc:
+        raise RuntimeError(
+            "WeasyPrint is not installed. Run: pip install weasyprint"
+        ) from exc
+
+    from collections import OrderedDict
+    from ..question_bank import get_passage, _format_marks_display
+
+    if not questions:
+        raise ValueError("No questions provided for PDF export.")
+
+    import os
+    import sys
+    import threading
+    from ..utils import print_colored, COLORS
+
+    t_start = time.time()
+    if verbose:
+        print()
+        print_colored(f"  [1/3] Preparing {len(questions)} question(s)...", COLORS.CYAN)
+
+    # Resolve paper display name from syllabus_config if available
+    paper_display_map = {}
+    try:
+        from ..syllabus_config import get_papers
+        for p in (get_papers(active_only=False) or []):
+            if p.get('paper_key'):
+                paper_display_map[p['paper_key']] = p.get('display_name') or p['paper_key']
+    except Exception:
+        pass
+
+    def _uniq_nonempty(vals):
+        seen = []
+        for v in vals:
+            s = (str(v).strip() if v is not None else '')
+            if s and s not in seen:
+                seen.append(s)
+        return seen
+
+    insts = _uniq_nonempty(q.get('institution') for q in questions)
+    abbrs = _uniq_nonempty(q.get('institution_abbr') for q in questions)
+    levels = _uniq_nonempty(q.get('level') for q in questions)
+    aliases = _uniq_nonempty(q.get('alias') for q in questions)
+    papers = _uniq_nonempty(q.get('paper') for q in questions)
+    dates = _uniq_nonempty(q.get('date') for q in questions)
+
+    inst_title = insts[0] if len(insts) == 1 else (" / ".join(insts) if insts else "Question Paper")
+    if len(abbrs) == 1 and abbrs[0] not in inst_title:
+        inst_title = f"{inst_title} ({abbrs[0]})"
+
+    level_parts = []
+    if levels:
+        level_parts.append(f"Level {', '.join(levels)}")
+    if aliases:
+        level_parts.append(" / ".join(aliases))
+    level_line = " — ".join(level_parts)
+
+    paper_titles = [paper_display_map.get(pk, pk) for pk in papers]
+    paper_line = " | ".join(paper_titles) if paper_titles else ""
+    date_line = dates[0] if len(dates) == 1 else ""
+
+    if full_marks is None:
+        total_m = 0.0
+        has_marks = False
+        for q in questions:
+            m = q.get('marks')
+            if m is not None and str(m).strip() != '':
+                try:
+                    total_m += float(m)
+                    has_marks = True
+                except (TypeError, ValueError):
+                    pass
+        if has_marks:
+            full_marks = int(total_m) if total_m.is_integer() else round(total_m, 2)
+        else:
+            full_marks = len(questions)
+
+    # Group by Group -> Subject -> Chapter while preserving natural order
+    grouped = OrderedDict()
+    for q in questions:
+        grp = (q.get('group') or '').strip()
+        subj = (q.get('subject') or 'General').strip()
+        chap = (q.get('chapter') or '').strip()
+        grouped.setdefault(grp, OrderedDict())
+        grouped[grp].setdefault(subj, OrderedDict())
+        grouped[grp][subj].setdefault(chap, []).append(q)
+
+    if verbose:
+        n_groups = len([g for g in grouped if g])
+        n_subjs = sum(len(subjs) for subjs in grouped.values())
+        print_colored(
+            f"  [2/3] Building exam layout ({inst_title} · Full Marks: {full_marks} · "
+            f"{n_groups} group(s), {n_subjs} subject(s))...",
+            COLORS.CYAN,
+        )
+
+    passage_cache = {}
+
+    def _rich_html(text):
+        """Render safe HTML (tables, lists, formatting) while keeping math < / > safe."""
+        if not text:
+            return ""
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(str(text), "html.parser")
+        for bad in soup(["script", "style", "iframe", "object", "embed"]):
+            bad.decompose()
+        for tag in soup.find_all(True):
+            for attr in list(tag.attrs):
+                if attr.lower().startswith("on"):
+                    del tag.attrs[attr]
+        out = str(soup)
+        # Avoid injecting <br> between HTML block/table tags
+        out = re.sub(r'>\s*\n+\s*<', '><', out)
+        return out.replace('\n', '<br>')
+
+    def _render_passage(pid):
+        if not pid:
+            return ""
+        if pid not in passage_cache:
+            passage_cache[pid] = get_passage(pid)
+        p = passage_cache[pid]
+        if not p or not p.get('content'):
+            return ""
+        body = _rich_html(p['content'])
+        return f'<div class="passage"><strong>Reading Passage:</strong><br>{body}</div>'
+
+    def _stem_html(q):
+        nep = (q.get('nepali_transcription') or '').strip()
+        eng = (q.get('english_transcription') or '').strip()
+        raw_txt = (q.get('text') or '').strip()
+
+        if lang == 'nepali':
+            return _rich_html(nep or eng or raw_txt)
+        if lang == 'english':
+            return _rich_html(eng or nep or raw_txt)
+
+        if nep and eng:
+            return (
+                f'<div class="stem-nep">{_rich_html(nep)}</div>'
+                f'<div class="stem-eng">{_rich_html(eng)}</div>'
+            )
+        return _rich_html(nep or eng or raw_txt)
+
+    body_parts = []
+    q_counter = 0
+    for grp, subjects in grouped.items():
+        if grp:
+            body_parts.append(f'<div class="group-header">Group "{escape(grp)}"</div>')
+        for subj, chapters in subjects.items():
+            body_parts.append(f'<div class="subject-header">{escape(subj)}</div>')
+            for chap, q_list in chapters.items():
+                if chap:
+                    body_parts.append(f'<div class="chapter-header">{escape(chap)}</div>')
+                for q in q_list:
+                    q_counter += 1
+                    marks_disp = _format_marks_display(q)
+                    marks_html = f'<span class="q-marks">[{escape(marks_disp)}]</span>' if marks_disp else ''
+                    p_html = _render_passage(q.get('passage_id'))
+                    stem = _stem_html(q)
+
+                    extra_html = ''
+                    opts = q.get('options') or []
+                    if opts:
+                        letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+                        opt_items = []
+                        for idx, opt in enumerate(opts):
+                            lbl = letters[idx] if idx < len(letters) else str(idx + 1)
+                            opt_txt = _rich_html((opt.get('text') or '').strip())
+                            opt_items.append(f'<div class="mcq-opt">({lbl}) {opt_txt}</div>')
+                        extra_html = f'<div class="mcq-grid">{"".join(opt_items)}</div>'
+
+                    pairs = q.get('pairs') or []
+                    if pairs:
+                        rows_html = "".join(
+                            f'<tr><td>{safe_html(pr.get("subquestion") or "")}</td>'
+                            f'<td>{safe_html(pr.get("answer") or "")}</td></tr>'
+                            for pr in pairs
+                        )
+                        extra_html += (
+                            '<table class="match-table">'
+                            '<tr><th>Column A</th><th>Column B</th></tr>'
+                            f'{rows_html}</table>'
+                        )
+
+                    body_parts.append(
+                        f'<div class="question-block">'
+                        f'{p_html}'
+                        f'<div class="q-row">'
+                        f'<div class="q-num">{q_counter}.</div>'
+                        f'<div class="q-body">{stem}{extra_html}</div>'
+                        f'{marks_html}'
+                        f'</div></div>'
+                    )
+
+    meta_left = f'Full Marks: {escape(str(full_marks))}'
+    if date_line:
+        meta_left += f' &nbsp;|&nbsp; Date: {escape(date_line)}'
+    meta_right = f'Time: {int(time_minutes)} Mins.' if time_minutes else ''
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @page {{
+    size: A4;
+    margin: 16mm 18mm 18mm 18mm;
+    @bottom-center {{
+      content: "Page " counter(page) " of " counter(pages);
+      font-size: 9pt;
+      color: #555;
+      font-family: "Noto Sans Devanagari", "Liberation Sans", "DejaVu Sans", sans-serif;
+    }}
+  }}
+  body {{
+    font-family: "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", "Liberation Serif", "DejaVu Serif", sans-serif;
+    font-size: 10.5pt;
+    line-height: 1.45;
+    color: #111;
+    margin: 0;
+  }}
+  .exam-header {{
+    text-align: center;
+    border-bottom: 2px double #222;
+    padding-bottom: 8px;
+    margin-bottom: 12px;
+  }}
+  .inst-name {{
+    font-size: 14pt;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }}
+  .level-line {{
+    font-size: 11pt;
+    font-weight: 600;
+    margin-top: 2px;
+  }}
+  .paper-line {{
+    font-size: 10.5pt;
+    font-weight: 600;
+    margin-top: 2px;
+  }}
+  .meta-bar {{
+    display: flex;
+    justify-content: space-between;
+    font-size: 9.8pt;
+    font-weight: 600;
+    margin-top: 8px;
+  }}
+  .group-header {{
+    text-align: center;
+    font-size: 11.5pt;
+    font-weight: 700;
+    text-decoration: underline;
+    margin: 14px 0 6px 0;
+    page-break-after: avoid;
+  }}
+  .subject-header {{
+    font-size: 10.8pt;
+    font-weight: 700;
+    border-bottom: 1px solid #888;
+    padding-bottom: 2px;
+    margin: 10px 0 5px 0;
+    page-break-after: avoid;
+  }}
+  .chapter-header {{
+    font-size: 9.8pt;
+    font-weight: 600;
+    font-style: italic;
+    color: #333;
+    margin: 6px 0 4px 0;
+    page-break-after: avoid;
+  }}
+  .question-block {{
+    margin-bottom: 9px;
+    break-inside: avoid;
+  }}
+  .q-row {{
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+  }}
+  .q-num {{
+    min-width: 22px;
+    font-weight: 600;
+  }}
+  .q-body {{
+    flex: 1;
+  }}
+  .q-marks {{
+    min-width: 54px;
+    text-align: right;
+    font-weight: 600;
+    white-space: nowrap;
+  }}
+  .stem-eng {{
+    margin-top: 2px;
+    color: #222;
+  }}
+  .mcq-grid {{
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: 4px;
+    gap: 4px 16px;
+  }}
+  .mcq-opt {{
+    width: 46%;
+  }}
+  .match-table {{
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 5px;
+    font-size: 9.5pt;
+  }}
+  .match-table th, .match-table td {{
+    border: 1px solid #999;
+    padding: 3px 6px;
+    text-align: left;
+  }}
+  .passage {{
+    border-left: 3px solid #555;
+    background: #f8f8f8;
+    padding: 6px 10px;
+    margin-bottom: 6px;
+    font-size: 9.8pt;
+  }}
+  .q-body table, .passage table {{
+    width: auto;
+    max-width: 100%;
+    border-collapse: collapse;
+    margin: 5px 0;
+    font-size: 9.5pt;
+  }}
+  .q-body th, .q-body td, .passage th, .passage td {{
+    border: 1px solid #666;
+    padding: 3px 7px;
+    text-align: left;
+    vertical-align: top;
+  }}
+  .q-body th, .passage th {{
+    background: #f0f0f0;
+    font-weight: 600;
+  }}
+</style>
+</head>
+<body>
+  <div class="exam-header">
+    <div class="inst-name">{escape(inst_title)}</div>
+    {f'<div class="level-line">{escape(level_line)}</div>' if level_line else ''}
+    {f'<div class="paper-line">{escape(paper_line)}</div>' if paper_line else ''}
+    <div class="meta-bar">
+      <span>{meta_left}</span>
+      <span>{escape(meta_right)}</span>
+    </div>
+  </div>
+  {"".join(body_parts)}
+</body>
+</html>"""
+
+    if verbose:
+        stop_spin = threading.Event()
+
+        def _spin():
+            frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+            idx = 0
+            while not stop_spin.is_set():
+                sys.stdout.write(f"\r  [3/3] Rendering A4 PDF {frames[idx % len(frames)]} ")
+                sys.stdout.flush()
+                idx += 1
+                time.sleep(0.1)
+
+        t_spin = threading.Thread(target=_spin, daemon=True)
+        t_spin.start()
+        try:
+            HTML(string=html_doc).write_pdf(output_file)
+        finally:
+            stop_spin.set()
+            t_spin.join(timeout=0.5)
+            sys.stdout.write("\r" + " " * 50 + "\r")
+            sys.stdout.flush()
+
+        elapsed = time.time() - t_start
+        size_kb = os.path.getsize(output_file) / 1024 if os.path.exists(output_file) else 0
+        print_colored(
+            f"  [3/3] Rendered A4 PDF ({size_kb:.1f} KB in {elapsed:.2f}s)",
+            COLORS.GREEN,
+        )
+    else:
+        HTML(string=html_doc).write_pdf(output_file)
+
+    log(f"Question Paper PDF created: {output_file}", "SUCCESS", verbose)

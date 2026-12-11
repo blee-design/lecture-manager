@@ -404,6 +404,7 @@ def insert_question(q_dict, source=None, force=False):
     # Extract and clean all fields
     date = clean_value(q_dict.get('question_date'))
     institution = clean_value(q_dict.get('institution'))
+    institution_abbr = clean_value(q_dict.get('institution_abbr'))
     level = clean_value(q_dict.get('level'))
     paper = map_paper_value(
         clean_value(q_dict.get('paper')),
@@ -416,24 +417,32 @@ def insert_question(q_dict, source=None, force=False):
             f"Unknown paper value: {q_dict['paper']!r}. "
             f"Valid keys: {valid}. Fix the source file or add the paper via Syllabus Setup."
         )
+    alias_val = clean_value(q_dict.get('alias'))
     group = clean_value(q_dict.get('group'))
     subject_val = clean_value(q_dict.get('subject')) or ''
     chapter_val = clean_value(q_dict.get('chapter')) or ''
     syll_code_val = clean_value(q_dict.get('syllabus_code'))
 
-    # Auto-detect subject, chapter, and group from paper + syllabus_code
-    if paper and syll_code_val:
-        from ..question_bank import detect_subject_chapter_from_syllabus
-        det_subj, det_chap, det_grp, norm_code = detect_subject_chapter_from_syllabus(
-            paper, syll_code_val
-        )
-        if norm_code:
-            syll_code_val = norm_code
-        if det_subj and not subject_val:
-            subject_val = det_subj
-        if det_chap and not chapter_val:
-            chapter_val = det_chap
-        group = det_grp or None
+    # Auto-detect institution, level, alias, subject, chapter, and group from paper + syllabus_code
+    if paper:
+        from ..question_bank import detect_syllabus_defaults
+        syl_def = detect_syllabus_defaults(paper, syll_code_val)
+        if not institution and syl_def['institution']:
+            institution = syl_def['institution']
+        if not institution_abbr and syl_def['institution_abbr']:
+            institution_abbr = syl_def['institution_abbr']
+        if not level and syl_def['level']:
+            level = syl_def['level']
+        if not alias_val and syl_def['alias']:
+            alias_val = syl_def['alias']
+        if syll_code_val:
+            if syl_def['syllabus_code']:
+                syll_code_val = syl_def['syllabus_code']
+            if syl_def['subject'] and not subject_val:
+                subject_val = syl_def['subject']
+            if syl_def['chapter'] and not chapter_val:
+                chapter_val = syl_def['chapter']
+            group = syl_def['group'] or group or None
 
     # If no group is provided in the import file, auto-lookup from the syllabus!
     if not group and paper and syll_code_val:
@@ -460,6 +469,8 @@ def insert_question(q_dict, source=None, force=False):
             # Build keyword arguments for update
             nep_val, eng_val = _split_text_into_transcriptions(q_dict)
             update_kwargs = {
+                'institution': institution,
+                'institution_abbr': institution_abbr,
                 'subject': subject_val,
                 'paper': paper,
                 'group': group,
@@ -493,7 +504,7 @@ def insert_question(q_dict, source=None, force=False):
                 'feedback_true': q_dict.get('feedback_true'),
                 'feedback_false': q_dict.get('feedback_false'),
                 'exam_type': q_dict.get('exam_type', 'open'),
-                'alias': (q_dict.get('alias') or None),
+                'alias': alias_val,
                 'source': (q_dict.get('source') or source),
                 'passage_id': passage_id,
             }
@@ -535,9 +546,10 @@ def insert_question(q_dict, source=None, force=False):
     nep_val, eng_val = _split_text_into_transcriptions(q_dict)
     qid = add_question(
         exam_type=q_dict.get('exam_type', 'open'),
-        alias=(q_dict.get('alias') or None),
+        alias=alias_val,
         date=date,
         institution=institution,
+        institution_abbr=institution_abbr,
         subject=subject_val,
         paper=paper,
         group=group,
@@ -787,11 +799,22 @@ def _build_question_where(filters):
     if filters.get('type'):
         clauses.append(_multi_eq_clause('q.type', filters['type'], params))
 
-    # --- Institution / Subject: prefix match, list OK ---
+    # --- Institution / Subject: prefix match on full name or abbreviation, list OK ---
     if filters.get('institution'):
-        clauses.append(_multi_like_clause('q.institution',
-                                          filters['institution'],
-                                          params, prefix=True))
+        inst_inc, inst_exc = [], []
+        for it in _parse_multi(filters['institution']):
+            if it[0] not in ('eq', 'neq'):
+                continue
+            frag = "(q.institution LIKE %s OR q.institution_abbr LIKE %s)"
+            params.extend([f"{it[1]}%", f"{it[1]}%"])
+            (inst_inc if it[0] == 'eq' else inst_exc).append(frag)
+        inst_parts = []
+        if inst_inc:
+            inst_parts.append("(" + " OR ".join(inst_inc) + ")")
+        if inst_exc:
+            inst_parts.append("NOT (" + " OR ".join(inst_exc) + ")")
+        if inst_parts:
+            clauses.append(" AND ".join(inst_parts))
     if filters.get('subject'):
         clauses.append(_multi_like_clause('q.subject',
                                           filters['subject'],
@@ -906,6 +929,7 @@ def get_questions(filters=None):
             'hints': [],
             'also_in': row.get('also_in'),
             'institution': row.get('institution') or '',
+            'institution_abbr': row.get('institution_abbr') or '',
             'level': row.get('level') or '',
             'alias': row.get('alias'),
             'paper': row.get('paper') or '',

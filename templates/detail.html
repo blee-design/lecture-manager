@@ -1,28 +1,32 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>Lecture Details</h2>
-<div class="card">
-  <div class="card-body">
-    <dl class="row">
-      <dt class="col-sm-3">ID</dt>
-      <dd class="col-sm-9">{{ record.id }}</dd>
+{% set _p = lookup_paper(record.paper) %}
 
-      <dt class="col-sm-3">Video ID</dt>
-      <dd class="col-sm-9">{{ record.video_id }}</dd>
+<div class="card shadow-sm border-0">
+  <!-- Header: Topic & Key Badges -->
+  <div class="card-header bg-white border-bottom py-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+      <div>
+        <h3 class="mb-1">{{ record.topic or record.chapter or 'Untitled Lecture' }}</h3>
+        <div class="d-flex flex-wrap align-items-center gap-2 small">
+          {% if _p and _p.syllabus %}
+            <span class="badge bg-primary">{{ _p.syllabus.display_name }}</span>
+            {% if _p.syllabus.level %}
+              <span class="badge bg-info text-dark">Level {{ _p.syllabus.level }}</span>
+            {% endif %}
+          {% endif %}
+          {% if _p and _p.paper %}
+            <span class="badge bg-light text-dark border">{{ _p.paper.display_name }}</span>
+          {% elif record.paper %}
+            <span class="badge bg-light text-dark border">{{ record.paper }}</span>
+          {% endif %}
+          {% if record.syllabus_id %}
+            <code class="text-muted">{{ record.syllabus_id }}</code>
+          {% endif %}
+        </div>
+      </div>
 
-      <dt class="col-sm-3">Mirror ID</dt>
-      <dd class="col-sm-9">
-        {% if has_mirror %}
-          {{ record.mirror_video_id }}
-          <span class="badge bg-success">available</span>
-        {% else %}
-          <span class="text-muted">Not available</span>
-          <span class="badge bg-secondary">no mirror</span>
-        {% endif %}
-      </dd>
-
-      <dt class="col-sm-3">Storage</dt>
-      <dd class="col-sm-9">
+      <div>
         {% if has_local and has_mirror %}
           <span class="badge bg-success">Local + Cloud</span>
         {% elif has_local %}
@@ -32,56 +36,52 @@
         {% else %}
           <span class="badge bg-secondary">No media</span>
         {% endif %}
-        {% if record.file_hash %}
-          <code class="ms-2 small">{{ record.file_hash[:8] }}…</code>
-        {% endif %}
-      </dd>
+      </div>
+    </div>
+  </div>
 
-      {% set _p = lookup_paper(record.paper) %}
-      {% if _p and _p.syllabus %}
-      <dt class="col-sm-3">Syllabus</dt>
-      <dd class="col-sm-9">
-        {{ _p.syllabus.display_name }}
-        {% if _p.syllabus.level %}
-          <span class="badge bg-info">Level {{ _p.syllabus.level }}</span>
-        {% endif %}
-      </dd>
+  <div class="card-body">
+    <!-- Lecture Overview -->
+    <div class="row g-3 pb-3 border-bottom">
+      {% if record.subject %}
+      <div class="col-md-6">
+        <div class="text-muted small fw-semibold"><i class="bi bi-book me-1"></i> Subject</div>
+        <div>{{ record.subject }}</div>
+      </div>
       {% endif %}
 
-      <dt class="col-sm-3">Paper</dt>
-      <dd class="col-sm-9">
-        {% if _p and _p.paper %}
-          {{ _p.paper.display_name }}
-          <code class="text-muted small">[{{ record.paper }}]</code>
-        {% else %}
-          {{ record.paper or '—' }}
-        {% endif %}
-      </dd>
+      {% if record.chapter %}
+      <div class="col-md-6">
+        <div class="text-muted small fw-semibold"><i class="bi bi-bookmark me-1"></i> Chapter</div>
+        <div>{{ record.chapter }}</div>
+      </div>
+      {% endif %}
 
-      <dt class="col-sm-3">Syllabus ID</dt>
-      <dd class="col-sm-9">{{ record.syllabus_id or '' }}</dd>
+      {% if record.lecturer %}
+      <div class="col-md-6">
+        <div class="text-muted small fw-semibold"><i class="bi bi-person-circle me-1"></i> Lecturer</div>
+        <div>{{ record.lecturer }}</div>
+      </div>
+      {% endif %}
 
-      <dt class="col-sm-3">Subject</dt>
-      <dd class="col-sm-9">{{ record.subject or '' }}</dd>
+      {% if record.nepali_date or record.time %}
+      <div class="col-md-6">
+        <div class="text-muted small fw-semibold"><i class="bi bi-calendar-event me-1"></i> Date &amp; Time</div>
+        <div>
+          {{ record.nepali_date or '' }}
+          {% if record.nepali_date and record.time %} · {% endif %}
+          {{ record.time or '' }}
+        </div>
+      </div>
+      {% endif %}
+    </div>
 
-      <dt class="col-sm-3">Chapter</dt>
-      <dd class="col-sm-9">{{ record.chapter or '' }}</dd>
-
-      <dt class="col-sm-3">Topic</dt>
-      <dd class="col-sm-9">{{ record.topic or '' }}</dd>
-
-      <dt class="col-sm-3">Lecturer</dt>
-      <dd class="col-sm-9">{{ record.lecturer or '' }}</dd>
-
-      <dt class="col-sm-3">Nepali Date</dt>
-      <dd class="col-sm-9">{{ record.nepali_date or '' }}</dd>
-
-      <dt class="col-sm-3">Time</dt>
-      <dd class="col-sm-9">{{ record.time or '' }}</dd>
-
-      <dt class="col-sm-3">Notes</dt>
-      <dd class="col-sm-9">{{ record.notes or '' }}</dd>
-    </dl>
+    {% if record.notes %}
+    <div class="alert alert-light border mt-3 mb-0">
+      <i class="bi bi-journal-text me-1"></i>
+      <strong>Notes:</strong> {{ record.notes }}
+    </div>
+    {% endif %}
 
     {# ============================================================ #}
     {#  PRIMARY MEDIA                                               #}
@@ -226,13 +226,54 @@
     </div>
     {% endif %}
 
-    <div class="alert alert-info mt-3">
+    <!-- Technical & Media Details -->
+    <div class="mt-4 border-top pt-3">
+      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#techDetails">
+        <i class="bi bi-info-circle"></i> Technical &amp; Media Details
+      </button>
+      <div class="collapse mt-2" id="techDetails">
+        <div class="card card-body bg-light border-0 small">
+          <dl class="row mb-0">
+            <dt class="col-sm-3 text-muted">Record ID</dt>
+            <dd class="col-sm-9"><code>#{{ record.id }}</code></dd>
+
+            <dt class="col-sm-3 text-muted">Original Video ID</dt>
+            <dd class="col-sm-9"><code>{{ record.video_id or '—' }}</code></dd>
+
+            <dt class="col-sm-3 text-muted">Mirror Video ID</dt>
+            <dd class="col-sm-9">
+              {% if has_mirror %}
+                <code>{{ record.mirror_video_id }}</code>
+                <span class="badge bg-success ms-1">available</span>
+              {% else %}
+                <span class="text-muted">Not available</span>
+              {% endif %}
+            </dd>
+
+            {% if record.paper %}
+            <dt class="col-sm-3 text-muted">Paper Key</dt>
+            <dd class="col-sm-9"><code>{{ record.paper }}</code></dd>
+            {% endif %}
+
+            {% if record.syllabus_id %}
+            <dt class="col-sm-3 text-muted">Syllabus Code</dt>
+            <dd class="col-sm-9"><code>{{ record.syllabus_id }}</code></dd>
+            {% endif %}
+
+            {% if record.file_hash %}
+            <dt class="col-sm-3 text-muted">File Hash</dt>
+            <dd class="col-sm-9"><code>{{ record.file_hash[:8] }}…</code></dd>
+            {% endif %}
+          </dl>
+        </div>
+      </div>
+    </div>
+
+    <div class="alert alert-info mt-3 mb-0">
       <i class="bi bi-terminal-fill"></i>
       <strong>To modify this record</strong>, run <code>lecture-manager</code>
       → <em>Lecture Management → Update a lecture</em> with
       <code>{{ record.video_id }}</code>.
-      <br>
-      <small class="text-muted">DB ID: <code>{{ record.id }}</code></small>
     </div>
   </div>
 </div>

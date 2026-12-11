@@ -1379,7 +1379,9 @@ def _baseline_migration_v1(cursor):
         display_name   VARCHAR(255) NOT NULL,
         level          VARCHAR(20)  NULL,
         alias          VARCHAR(255) DEFAULT NULL,
-        description    TEXT         NULL,
+        institution      VARCHAR(255) DEFAULT NULL,
+        institution_abbr VARCHAR(50)  DEFAULT NULL,
+        description      TEXT         NULL,
         active         BOOLEAN      DEFAULT TRUE,
         display_order  INT          DEFAULT 0,
         created_at     DATETIME     DEFAULT CURRENT_TIMESTAMP

@@ -7,71 +7,35 @@
         <h4 class="mb-0"><i class="bi bi-question-circle"></i> Question Detail</h4>
       </div>
       <div class="card-body">
-        <!-- Institution and Level -->
-        <div class="text-center mb-3">
-          <h2 class="display-6">{{ question.institution }}</h2>
-          <h5 class="text-muted">
+        {% set _p = lookup_paper(question.paper) %}
+        {% set md = question|marks_display %}
+        {% set et = (question.exam_type or 'open') %}
+
+        <!-- Banner: Institution, Level & Key Badges -->
+        <div class="text-center pb-3 mb-3 border-bottom">
+          <h2 class="h3 fw-bold mb-1">
+            {{ question.institution or 'Question Bank' }}
+            {% if question.institution_abbr %}
+              <span class="badge bg-dark align-middle fs-6 ms-1">{{ question.institution_abbr }}</span>
+            {% endif %}
+          </h2>
+          {% if question.level or question.alias %}
+          <div class="text-muted mb-2">
             {% if question.level and question.alias %}Level {{ question.level }} ({{ question.alias }})
             {% elif question.level %}Level {{ question.level }}
             {% elif question.alias %}{{ question.alias }}
             {% endif %}
-          </h5>
-          <p class="lead">{{ question.question_date }}</p>
-        </div>
-
-        <!-- Metadata -->
-        <dl class="row">
-        {% set _p = lookup_paper(question.paper) %}
-        {% if _p and _p.syllabus %}
-        <dt class="col-sm-4">Syllabus</dt>
-        <dd class="col-sm-8">
-          {{ _p.syllabus.display_name }}
-          {% if _p.syllabus.level %}
-            <span class="badge bg-info text-dark">Level {{ _p.syllabus.level }}</span>
-          {% endif %}
-        </dd>
-        {% endif %}
-          <dt class="col-sm-4">Subject</dt>
-          <dd class="col-sm-8">{{ question.subject }}</dd>
-
-          {% if question.paper %}
-          <dt class="col-sm-4">Paper</dt>
-          <dd class="col-sm-8">{{ question.paper }}</dd>
+          </div>
           {% endif %}
 
-          {% if question.group %}
-          <dt class="col-sm-4">Group</dt>
-          <dd class="col-sm-8">{{ question.group }}</dd>
-          {% endif %}
-
-          {% if question.chapter %}
-          <dt class="col-sm-4">Chapter</dt>
-          <dd class="col-sm-8">{{ question.chapter }}</dd>
-          {% endif %}
-
-          {% if question.syllabus_code %}
-          <dt class="col-sm-4">Syllabus Code</dt>
-          <dd class="col-sm-8">{{ question.syllabus_code }}</dd>
-          {% endif %}
-
-        {% set md = question|marks_display %}
-        {% if md %}
-        <dt class="col-sm-4">Marks</dt>
-        <dd class="col-sm-8"><span class="badge bg-warning text-dark">{{ md }}</span></dd>
-        {% endif %}
-
-          <dt class="col-sm-4">Question No.</dt>
-          <dd class="col-sm-8">{{ question.question_number }}</dd>
-
-          <dt class="col-sm-4">Type</dt>
-          <dd class="col-sm-8"><span class="badge bg-info">{{ question.type or 'essay' }}</span></dd>
-
-          <dt class="col-sm-4">DB ID</dt>
-          <dd class="col-sm-8"><code>{{ question.id }}</code></dd>
-
-          <dt class="col-sm-4">Exam type</dt>
-          <dd class="col-sm-8">
-            {% set et = (question.exam_type or 'open') %}
+          <div class="d-flex flex-wrap justify-content-center align-items-center gap-2 mt-2">
+            {% if question.question_number %}
+              <span class="badge bg-secondary">Q{{ question.question_number }}</span>
+            {% endif %}
+            {% if md %}
+              <span class="badge bg-warning text-dark"><i class="bi bi-star me-1"></i>{{ md }} marks</span>
+            {% endif %}
+            <span class="badge bg-info text-dark">{{ question.type or 'essay' }}</span>
             {% if et == 'open' %}
               <span class="badge bg-success">Open Competition</span>
             {% elif et == 'internal' %}
@@ -81,8 +45,69 @@
             {% else %}
               <span class="badge bg-secondary">{{ et }}</span>
             {% endif %}
-          </dd>
-        </dl>
+            {% if question.question_date %}
+              <span class="badge bg-light text-dark border">
+                <i class="bi bi-calendar-event me-1"></i>{{ question.question_date }}
+              </span>
+            {% endif %}
+          </div>
+        </div>
+
+        <!-- Question Overview -->
+        <div class="row g-3 mb-2">
+          {% if _p and _p.syllabus %}
+          <div class="col-md-6">
+            <div class="text-muted small fw-semibold"><i class="bi bi-mortarboard me-1"></i> Syllabus</div>
+            <div>
+              {{ _p.syllabus.display_name }}
+              {% if _p.syllabus.level %}
+                <span class="badge bg-info text-dark ms-1">Level {{ _p.syllabus.level }}</span>
+              {% endif %}
+            </div>
+          </div>
+          {% endif %}
+
+          {% if question.paper %}
+          <div class="col-md-6">
+            <div class="text-muted small fw-semibold"><i class="bi bi-file-earmark-text me-1"></i> Paper</div>
+            <div>
+              {% if _p and _p.paper %}
+                {{ _p.paper.display_name }}
+              {% else %}
+                {{ question.paper }}
+              {% endif %}
+            </div>
+          </div>
+          {% endif %}
+
+          {% if question.subject %}
+          <div class="col-md-6">
+            <div class="text-muted small fw-semibold"><i class="bi bi-book me-1"></i> Subject</div>
+            <div>{{ question.subject }}</div>
+          </div>
+          {% endif %}
+
+          {% if question.group %}
+          <div class="col-md-6">
+            <div class="text-muted small fw-semibold"><i class="bi bi-collection me-1"></i> Group</div>
+            <div>{{ question.group }}</div>
+          </div>
+          {% endif %}
+
+          {% if question.chapter %}
+          <div class="col-md-6">
+            <div class="text-muted small fw-semibold"><i class="bi bi-bookmark me-1"></i> Chapter</div>
+            <div>{{ question.chapter }}</div>
+          </div>
+          {% endif %}
+
+          {% if question.syllabus_code %}
+          <div class="col-md-6">
+            <div class="text-muted small fw-semibold"><i class="bi bi-hash me-1"></i> Syllabus Code</div>
+            <div><code>{{ question.syllabus_code }}</code></div>
+          </div>
+          {% endif %}
+        </div>
 
         {% if question.passage_id %}
           {% set _passage = get_passage(question.passage_id) %}

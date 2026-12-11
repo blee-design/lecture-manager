@@ -634,8 +634,10 @@ def _manage_syllabi_submenu(SC, current_id):
                 tail = name.split(" - ")[-1].strip()
                 if tail and tail.lower() != name.lower():
                     alias = tail
+            institution = input("Institution (optional, e.g. 'Nepal Rastra Bank'): ").strip() or None
+            inst_abbr = input("Institution abbreviation (optional, e.g. 'NRB'): ").strip() or None
             desc = input("Description (optional): ").strip() or None
-            if SC.add_syllabus(key, name, level, desc, alias=alias):
+            if SC.add_syllabus(key, name, level, desc, alias=alias, institution=institution, institution_abbr=inst_abbr):
                 print_colored(f"[✓] Syllabus '{name}' added.", COLORS.GREEN)
 
         # ---------- 2. Edit ----------
@@ -646,7 +648,8 @@ def _manage_syllabi_submenu(SC, current_id):
             for i, s in enumerate(syllabi, 1):
                 lvl = f"  (L{s['level']})" if s.get('level') else ""
                 al = f"  [{s['alias']}]" if s.get('alias') else ""
-                print(f"  {i}. {s['display_name']}{lvl}{al}")
+                inst = f"  — {s['institution']}" if s.get('institution') else ""
+                print(f"  {i}. {s['display_name']}{lvl}{al}{inst}")
             si = input("Edit which? number (blank to cancel): ").strip()
             if not si.isdigit() or not (1 <= int(si) <= len(syllabi)):
                 continue
@@ -654,10 +657,14 @@ def _manage_syllabi_submenu(SC, current_id):
             print(f"\n  Current display name : {s['display_name']}")
             print(f"  Current level        : {s.get('level') or '(none)'}")
             print(f"  Current alias        : {s.get('alias') or '(none)'}")
+            print(f"  Current institution  : {s.get('institution') or '(none)'}")
+            print(f"  Current inst. abbr   : {s.get('institution_abbr') or '(none)'}")
             print(f"  Current description  : {s.get('description') or '(none)'}")
             new_name  = input("New display name (blank to keep): ").strip()
             new_lvl   = input("New level (blank to keep, 'clear' to blank): ").strip()
             new_alias = input("New alias (blank to keep, 'clear' to blank): ").strip()
+            new_inst  = input("New institution (blank to keep, 'clear' to blank): ").strip()
+            new_abbr  = input("New institution abbr (blank to keep, 'clear' to blank): ").strip()
             new_desc  = input("New description (blank to keep): ").strip()
             updates = {}
             if new_name: updates['display_name'] = new_name
@@ -665,6 +672,10 @@ def _manage_syllabi_submenu(SC, current_id):
                 updates['level'] = None if new_lvl.lower() == 'clear' else new_lvl
             if new_alias:
                 updates['alias'] = None if new_alias.lower() == 'clear' else new_alias
+            if new_inst:
+                updates['institution'] = None if new_inst.lower() == 'clear' else new_inst
+            if new_abbr:
+                updates['institution_abbr'] = None if new_abbr.lower() == 'clear' else new_abbr
             if new_desc: updates['description'] = new_desc
             if not updates:
                 print_colored("No changes.", COLORS.YELLOW)

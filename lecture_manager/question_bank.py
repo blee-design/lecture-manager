@@ -257,6 +257,74 @@ def detect_subject_chapter_from_syllabus(paper_key, syllabus_code):
     return subject_name, chapter_name, group_val, norm_code
 
 
+def detect_syllabus_defaults(paper_key, syllabus_code=None):
+    """
+    Resolve all common question fields from `paper_key` (via papers -> syllabi)
+    and optional `syllabus_code`:
+      institution, level, alias, subject, chapter, group, syllabus_code.
+    """
+    result = {
+        'institution': None,
+        'institution_abbr': None,
+        'level': None,
+        'alias': None,
+        'subject': None,
+        'chapter': None,
+        'group': None,
+        'syllabus_code': None,
+    }
+    if not paper_key:
+        return result
+
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT s.institution, s.institution_abbr, s.level, s.alias
+            FROM papers p
+            JOIN syllabi s ON p.syllabus_id = s.id
+            WHERE p.paper_key = %s
+            LIMIT 1
+            """,
+            (paper_key,),
+        )
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        if row:
+            if row[0] and str(row[0]).strip():
+                result['institution'] = str(row[0]).strip()
+            if row[1] and str(row[1]).strip():
+                result['institution_abbr'] = str(row[1]).strip()
+            if row[2] is not None and str(row[2]).strip():
+                raw_lvl = str(row[2]).strip()
+                lvl_num, lvl_alias = split_level_and_alias(raw_lvl)
+                result['level'] = lvl_num or raw_lvl
+                if lvl_alias:
+                    result['alias'] = lvl_alias
+            if row[3] and str(row[3]).strip():
+                result['alias'] = str(row[3]).strip()
+    except Exception:
+        pass
+
+    if not result['level']:
+        m_lvl = re.search(r'(?:^|[_-])l(\d+)(?:$|[_-])', str(paper_key).lower())
+        if m_lvl:
+            result['level'] = m_lvl.group(1)
+
+    if syllabus_code:
+        det_subj, det_chap, det_grp, norm_code = detect_subject_chapter_from_syllabus(
+            paper_key, syllabus_code
+        )
+        result['subject'] = det_subj
+        result['chapter'] = det_chap
+        result['group'] = det_grp
+        result['syllabus_code'] = norm_code
+
+    return result
+
+
 def _pick_paper_interactive(current_paper=None, allow_clear=False, prompt_label="Choose paper"):
     """
     Display configured papers from syllabus_config so the user can select
@@ -442,6 +510,7 @@ def create_question_table():
             source VARCHAR(255) NULL,
             question_date VARCHAR(20),
             institution VARCHAR(255),
+            institution_abbr VARCHAR(50),
             subject VARCHAR(255),
             paper VARCHAR(100),
             `group` VARCHAR(100),
@@ -473,6 +542,7 @@ def create_question_table():
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             INDEX idx_subject (subject),
             INDEX idx_institution (institution),
+            INDEX idx_institution_abbr (institution_abbr),
             INDEX idx_paper (paper),
             INDEX idx_level (level)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -1120,7 +1190,7 @@ def add_question(date, institution, subject, paper, group, marks, chapter,
                  syllabus_code=None, q_type='essay',
                  feedback_true=None, feedback_false=None,
                  penalty=0, exam_type='open', alias=None, source=None,
-                 passage_id=None, marks_breakdown=None):
+                 passage_id=None, marks_breakdown=None, institution_abbr=None):
     # Convert empty strings to None for nullable fields
     if paper == '':
         paper = None
@@ -1129,18 +1199,26 @@ def add_question(date, institution, subject, paper, group, marks, chapter,
     if notes == '':
         notes = None
 
-    # Auto-detect subject, chapter, and group from paper + syllabus_code
-    if paper and syllabus_code:
-        det_subj, det_chap, det_grp, norm_code = detect_subject_chapter_from_syllabus(
-            paper, syllabus_code
-        )
-        if norm_code:
-            syllabus_code = norm_code
-        if det_subj and not subject:
-            subject = det_subj
-        if det_chap and not chapter:
-            chapter = det_chap
-        group = det_grp or None
+    # Auto-detect institution, level, alias, subject, chapter, and group from paper + syllabus_code
+    if paper:
+        syl_def = detect_syllabus_defaults(paper, syllabus_code)
+        if not institution and syl_def['institution']:
+            institution = syl_def['institution']
+        if not institution_abbr and syl_def['institution_abbr']:
+            institution_abbr = syl_def['institution_abbr']
+        if not level and syl_def['level']:
+            level = syl_def['level']
+        if alias is None and syl_def['alias']:
+            alias = syl_def['alias']
+        if syllabus_code:
+            if syl_def['syllabus_code']:
+                syllabus_code = syl_def['syllabus_code']
+            if syl_def['subject'] and not subject:
+                subject = syl_def['subject']
+            if syl_def['chapter'] and not chapter:
+                chapter = syl_def['chapter']
+            if not group:
+                group = syl_def['group'] or None
 
     # Normalise the question number centrally so every caller behaves the same
     question_number = normalize_question_number(question_number)
@@ -1160,6 +1238,11 @@ def add_question(date, institution, subject, paper, group, marks, chapter,
             if overwrite == 'y':
                 # Update existing
                 updates = {
+                    'institution': institution,
+                    'institution_abbr': institution_abbr,
+                    'level': level,
+                    'alias': alias,
+                    'syllabus_code': syllabus_code,
                     'subject': subject,
                     'paper': paper,
                     'group': group,
@@ -1203,7 +1286,7 @@ def add_question(date, institution, subject, paper, group, marks, chapter,
     cursor = conn.cursor()
     cursor.execute(f"""
         INSERT INTO questions
-        (question_date, institution, subject, paper, `group`, marks,
+        (question_date, institution, institution_abbr, subject, paper, `group`, marks,
          marks_breakdown, chapter,
          question_number, nepali_transcription, english_transcription, level, notes,
          general_feedback, fraction_correct, fraction_wrong, shuffle_answers,
@@ -1211,13 +1294,13 @@ def add_question(date, institution, subject, paper, group, marks, chapter,
          incorrect_feedback, response_lines, attachments, filetypes, maxbytes,
          grader_info, type, syllabus_code,
          penalty, feedback_true, feedback_false, exam_type, alias, source, passage_id)
-        VALUES (%s, %s, %s, %s, %s, %s,
+        VALUES (%s, %s, %s, %s, %s, %s, %s,
                 %s, %s,
                 %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s, %s, %s)
-    """, (date, institution, subject, paper, group, marks,
+    """, (date, institution, institution_abbr, subject, paper, group, marks,
           marks_breakdown, chapter,
           question_number, nepali, english, level, notes,
           general_feedback, fraction_correct, fraction_wrong,
@@ -1372,8 +1455,8 @@ def get_questions_by_criteria(date=None, institution=None, level=None, alias=Non
         conditions.append("question_date = %s")
         params.append(date)
     if institution:
-        conditions.append("institution LIKE %s")
-        params.append(f"{institution}%")
+        conditions.append("(institution LIKE %s OR institution_abbr LIKE %s)")
+        params.extend([f"{institution}%", f"{institution}%"])
     if level:
         conditions.append("level LIKE %s")
         params.append(f"{level}%")
@@ -1477,12 +1560,12 @@ def search_questions_all_fields(search_term):
 
     sql_main = """
         SELECT id FROM questions
-        WHERE subject LIKE %s OR institution LIKE %s OR chapter LIKE %s
-           OR alias LIKE %s
+        WHERE subject LIKE %s OR institution LIKE %s OR institution_abbr LIKE %s
+           OR chapter LIKE %s OR alias LIKE %s
            OR nepali_transcription LIKE %s OR english_transcription LIKE %s
            OR notes LIKE %s
     """
-    cursor.execute(sql_main, (like, like, like, like, like, like, like))
+    cursor.execute(sql_main, (like, like, like, like, like, like, like, like))
     main_ids = [row['id'] for row in cursor.fetchall()]
 
     # Search options
@@ -1645,17 +1728,24 @@ def update_question(qid, **kwargs):
             if cur_q:
                 eff_paper = scalar_updates.get('paper') if 'paper' in scalar_updates else cur_q[0]
                 eff_code = scalar_updates.get('syllabus_code') if 'syllabus_code' in scalar_updates else cur_q[1]
-                det_subj, det_chap, det_grp, norm_code = detect_subject_chapter_from_syllabus(
-                    eff_paper, eff_code
-                )
-                if norm_code and 'syllabus_code' in scalar_updates:
-                    scalar_updates['syllabus_code'] = norm_code
-                if det_subj and 'subject' not in scalar_updates:
-                    scalar_updates['subject'] = det_subj
-                if det_chap and 'chapter' not in scalar_updates:
-                    scalar_updates['chapter'] = det_chap
+                syl_def = detect_syllabus_defaults(eff_paper, eff_code)
+                if syl_def['syllabus_code'] and 'syllabus_code' in scalar_updates:
+                    scalar_updates['syllabus_code'] = syl_def['syllabus_code']
+                if syl_def['subject'] and 'subject' not in scalar_updates:
+                    scalar_updates['subject'] = syl_def['subject']
+                if syl_def['chapter'] and 'chapter' not in scalar_updates:
+                    scalar_updates['chapter'] = syl_def['chapter']
                 if 'group' not in scalar_updates:
-                    scalar_updates['group'] = det_grp or None
+                    scalar_updates['group'] = syl_def['group'] or None
+                if 'paper' in scalar_updates:
+                    if syl_def['institution'] and 'institution' not in scalar_updates:
+                        scalar_updates['institution'] = syl_def['institution']
+                    if syl_def['institution_abbr'] and 'institution_abbr' not in scalar_updates:
+                        scalar_updates['institution_abbr'] = syl_def['institution_abbr']
+                    if syl_def['level'] and 'level' not in scalar_updates:
+                        scalar_updates['level'] = syl_def['level']
+                    if syl_def['alias'] and 'alias' not in scalar_updates:
+                        scalar_updates['alias'] = syl_def['alias']
             scalars_changed = _scalar_fields_differ(cursor, qid, scalar_updates)
 
         if scalars_changed:
@@ -3577,6 +3667,7 @@ def question_export_menu():
         print("      5. To HTML     (web view)")
         print("      6. To Exam HTML (interactive, timed)")
         print("      7. Advanced export with filters")
+        print("      8. To Question Paper PDF (printable exam paper)")
         print_colored("      0. Back", COLORS.WHITE)
         choice = input(color_text("\n  Choose: ", COLORS.MAGENTA)).strip()
 
@@ -3684,6 +3775,36 @@ def question_export_menu():
                               COLORS.GREEN)
             except Exception as e:
                 print_colored(f"[!] {e}", COLORS.RED)
+
+        elif choice == '8':
+            filtered, cancelled = _get_filtered_questions_interactive()
+            if cancelled or not filtered:
+                continue
+            _last_filtered_questions = filtered
+            from .question_converter.exam_output import create_exam_pdf
+            default = f"question_paper_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+            hint = export_default_hint('exams', default)
+            outfile = input(color_text(f"Output (default: {hint}): ",
+                                       COLORS.MAGENTA)).strip() or default
+            if not outfile.lower().endswith('.pdf'):
+                outfile += '.pdf'
+            outfile = resolve_export_path(outfile, 'exams')
+            t = input(color_text("Time limit in minutes (default 90): ",
+                                 COLORS.MAGENTA)).strip()
+            time_min = int(t) if t.isdigit() else 90
+            fm_raw = input(color_text("Full marks (Enter to auto-sum): ",
+                                      COLORS.MAGENTA)).strip()
+            fm_val = float(fm_raw) if fm_raw.replace('.', '', 1).isdigit() else None
+            lang_raw = (input(color_text("Language (both / nepali / english, default both): ",
+                                         COLORS.MAGENTA)).strip().lower() or 'both')
+            if lang_raw not in ('both', 'nepali', 'english'):
+                lang_raw = 'both'
+            try:
+                create_exam_pdf(filtered, outfile, verbose=True,
+                                time_minutes=time_min, full_marks=fm_val, lang=lang_raw)
+                print_colored(f"[✓] Question Paper PDF saved to {outfile}", COLORS.GREEN)
+            except Exception as e:
+                print_colored(f"[!] PDF export failed: {e}", COLORS.RED)
 
         else:
             print_colored("[!] Invalid option.", COLORS.RED)
@@ -3966,104 +4087,14 @@ def add_question_interactive():
 
     syllabus_code = _prompt_field("Syllabus code (e.g. 1.2 or 01.02, Enter to skip): ")
 
-    det_subj, det_chap, det_grp, norm_code = detect_subject_chapter_from_syllabus(
-        paper, syllabus_code
-    )
-    if norm_code:
-        syllabus_code = norm_code
-
-    # Infer syllabus-level defaults (institution / level) dynamically from DB
-    auto_institution = None
-    auto_raw_level = None
-    if paper:
-        try:
-            from . import syllabus_config as SC
-            p_obj = next((p for p in (SC.get_papers(active_only=False) or [])
-                          if p.get('paper_key') == paper), None)
-            s_obj = next((s for s in (SC.get_syllabi(active_only=False) or [])
-                          if p_obj and s.get('id') == p_obj.get('syllabus_id')), None)
-            if s_obj and s_obj.get('level'):
-                auto_raw_level = str(s_obj['level']).strip()
-            if not auto_raw_level:
-                m_lvl = re.search(r'(?:^|[_-])l(\d+)(?:$|[_-])', str(paper).lower())
-                if m_lvl:
-                    auto_raw_level = m_lvl.group(1)
-
-            conn_i = get_connection()
-            cur_i = conn_i.cursor()
-
-            # 1. Most frequent institution for this exact paper
-            cur_i.execute(
-                """
-                SELECT institution, COUNT(*) AS cnt
-                FROM questions
-                WHERE paper = %s
-                  AND institution IS NOT NULL
-                  AND TRIM(institution) != ''
-                GROUP BY institution
-                ORDER BY cnt DESC, MAX(id) DESC
-                LIMIT 1
-                """,
-                (paper,),
-            )
-            r_inst = cur_i.fetchone()
-            if r_inst and r_inst[0]:
-                auto_institution = r_inst[0].strip()
-
-            # 2. Most frequent institution across papers sharing the same syllabus_id
-            if not auto_institution and p_obj and p_obj.get('syllabus_id'):
-                cur_i.execute(
-                    """
-                    SELECT q.institution, COUNT(*) AS cnt
-                    FROM questions q
-                    JOIN papers p ON q.paper = p.paper_key
-                    WHERE p.syllabus_id = %s
-                      AND q.institution IS NOT NULL
-                      AND TRIM(q.institution) != ''
-                    GROUP BY q.institution
-                    ORDER BY cnt DESC, MAX(q.id) DESC
-                    LIMIT 1
-                    """,
-                    (p_obj['syllabus_id'],),
-                )
-                r_syl_inst = cur_i.fetchone()
-                if r_syl_inst and r_syl_inst[0]:
-                    auto_institution = r_syl_inst[0].strip()
-
-            # 3. Match words/tokens from paper/syllabus against existing DB institutions
-            if not auto_institution:
-                cur_i.execute(
-                    """
-                    SELECT DISTINCT TRIM(institution)
-                    FROM questions
-                    WHERE institution IS NOT NULL
-                      AND TRIM(institution) != ''
-                    """
-                )
-                existing_insts = [r[0] for r in cur_i.fetchall() if r and r[0]]
-                haystack_tokens = set(
-                    re.findall(r'[a-z0-9]+', " ".join([
-                        str(paper or ''),
-                        str((p_obj or {}).get('paper_key') or ''),
-                        str((p_obj or {}).get('display_name') or ''),
-                        str((s_obj or {}).get('display_name') or ''),
-                    ]).lower())
-                )
-                for inst_name in existing_insts:
-                    inst_tokens = set(re.findall(r'[a-z0-9]+', inst_name.lower()))
-                    # Ignore generic filler words when matching
-                    meaningful = {
-                        t for t in inst_tokens
-                        if len(t) >= 2 and t not in {'of', 'the', 'and', 'for', 'in', 'bank', 'limited', 'commission', 'service', 'public', 'nepal'}
-                    }
-                    if meaningful & haystack_tokens:
-                        auto_institution = inst_name
-                        break
-
-            cur_i.close()
-            conn_i.close()
-        except Exception:
-            pass
+    syl_def = detect_syllabus_defaults(paper, syllabus_code)
+    det_subj = syl_def['subject']
+    det_chap = syl_def['chapter']
+    det_grp = syl_def['group']
+    if syl_def['syllabus_code']:
+        syllabus_code = syl_def['syllabus_code']
+    auto_institution = syl_def['institution']
+    auto_raw_level = syl_def['level']
 
     if det_subj:
         print_colored(f"  [✓] Subject auto-detected: {det_subj}", COLORS.GREEN)
@@ -5357,105 +5388,27 @@ def update_question_interactive():
                 else:
                     print_colored("[i] group aligned with syllabus: None", COLORS.YELLOW)
 
-            # Auto-detect institution from DB/syllabus if available
-            det_inst = None
-            det_lvl = None
-            try:
-                from . import syllabus_config as SC
-                p_obj = next((p for p in (SC.get_papers(active_only=False) or [])
-                              if p.get('paper_key') == picked), None)
-                s_obj = next((s for s in (SC.get_syllabi(active_only=False) or [])
-                              if p_obj and s.get('id') == p_obj.get('syllabus_id')), None)
-                if s_obj and s_obj.get('level'):
-                    det_lvl = str(s_obj['level']).strip()
-                if not det_lvl:
-                    m_lvl = re.search(r'(?:^|[_-])l(\d+)(?:$|[_-])', str(picked).lower())
-                    if m_lvl:
-                        det_lvl = m_lvl.group(1)
-
-                conn_u = get_connection()
-                cur_u = conn_u.cursor()
-                cur_u.execute(
-                    """
-                    SELECT institution, COUNT(*) AS cnt
-                    FROM questions
-                    WHERE paper = %s
-                      AND institution IS NOT NULL
-                      AND TRIM(institution) != ''
-                    GROUP BY institution
-                    ORDER BY cnt DESC, MAX(id) DESC
-                    LIMIT 1
-                    """,
-                    (picked,),
-                )
-                r_u = cur_u.fetchone()
-                if r_u and r_u[0]:
-                    det_inst = r_u[0].strip()
-
-                if not det_inst and p_obj and p_obj.get('syllabus_id'):
-                    cur_u.execute(
-                        """
-                        SELECT q.institution, COUNT(*) AS cnt
-                        FROM questions q
-                        JOIN papers p ON q.paper = p.paper_key
-                        WHERE p.syllabus_id = %s
-                          AND q.institution IS NOT NULL
-                          AND TRIM(q.institution) != ''
-                        GROUP BY q.institution
-                        ORDER BY cnt DESC, MAX(q.id) DESC
-                        LIMIT 1
-                        """,
-                        (p_obj['syllabus_id'],),
-                    )
-                    r_us = cur_u.fetchone()
-                    if r_us and r_us[0]:
-                        det_inst = r_us[0].strip()
-
-                if not det_inst:
-                    cur_u.execute(
-                        """
-                        SELECT DISTINCT TRIM(institution)
-                        FROM questions
-                        WHERE institution IS NOT NULL
-                          AND TRIM(institution) != ''
-                        """
-                    )
-                    existing_u_insts = [r[0] for r in cur_u.fetchall() if r and r[0]]
-                    hay_u = set(
-                        re.findall(r'[a-z0-9]+', " ".join([
-                            str(picked or ''),
-                            str((p_obj or {}).get('paper_key') or ''),
-                            str((p_obj or {}).get('display_name') or ''),
-                            str((s_obj or {}).get('display_name') or ''),
-                        ]).lower())
-                    )
-                    for inst_n in existing_u_insts:
-                        inst_toks = set(re.findall(r'[a-z0-9]+', inst_n.lower()))
-                        meaningful_u = {
-                            t for t in inst_toks
-                            if len(t) >= 2 and t not in {'of', 'the', 'and', 'for', 'in', 'bank', 'limited', 'commission', 'service', 'public', 'nepal'}
-                        }
-                        if meaningful_u & hay_u:
-                            det_inst = inst_n
-                            break
-                cur_u.close()
-                conn_u.close()
-            except Exception:
-                pass
+            syl_def = detect_syllabus_defaults(picked, eff_code)
+            det_inst = syl_def['institution']
+            det_abbr = syl_def['institution_abbr']
+            det_lvl = syl_def['level']
+            det_alias = syl_def['alias']
 
             if det_inst and 'institution' not in updates:
                 updates['institution'] = det_inst; row['institution'] = det_inst
                 print_colored(f"[✓] institution auto-detected: {det_inst}", COLORS.GREEN)
 
+            if det_abbr and 'institution_abbr' not in updates:
+                updates['institution_abbr'] = det_abbr; row['institution_abbr'] = det_abbr
+                print_colored(f"[✓] institution_abbr auto-detected: {det_abbr}", COLORS.GREEN)
+
             if det_lvl and 'level' not in updates:
-                lvl_num, lvl_alias = split_level_and_alias(det_lvl)
-                if lvl_num is None:
-                    m_digits = re.search(r'\d+', str(det_lvl))
-                    if m_digits:
-                        lvl_num = int(m_digits.group(0))
-                if lvl_num is not None:
-                    updates['level'] = lvl_num; row['level'] = lvl_num
-                    print_colored(f"[✓] level auto-detected: {lvl_num}", COLORS.GREEN)
+                updates['level'] = det_lvl; row['level'] = det_lvl
+                print_colored(f"[✓] level auto-detected: {det_lvl}", COLORS.GREEN)
+
+            if det_alias and 'alias' not in updates:
+                updates['alias'] = det_alias; row['alias'] = det_alias
+                print_colored(f"[✓] alias auto-detected: {det_alias}", COLORS.GREEN)
             continue
 
         # ---------- Special: type (rebuild groups on change) ----------
@@ -5617,7 +5570,7 @@ def export_questions_csv(question_ids=None, verbose=True):
 
     export_fields = [
         'id',
-        'question_date', 'institution', 'level', 'alias', 'paper', 'group',
+        'question_date', 'institution', 'institution_abbr', 'level', 'alias', 'paper', 'group',
         'subject', 'chapter', 'question_number', 'marks', 'marks_breakdown',
         'nepali_transcription', 'english_transcription', 'notes',
         'source', 'type', 'exam_type',
@@ -5824,6 +5777,7 @@ def import_questions_csv():
         q_dict = {
             'question_date': row.get('question_date'),
             'institution': row.get('institution'),
+            'institution_abbr': row.get('institution_abbr'),
             'level': row.get('level'),
             'alias': row.get('alias'),
             'paper': row.get('paper'),
@@ -6198,12 +6152,6 @@ def import_questions_txt():
         merged = context.copy()
         merged.update(block_data)
 
-        required = ('date', 'institution', 'level', 'question_number')
-        missing = [r for r in required if r not in merged]
-        if missing:
-            print_colored(f"[!] Skipping block: missing {', '.join(missing)}", COLORS.YELLOW)
-            continue
-
         from .utils import normalize_syllabus_code, looks_like_syllabus_code
         syll_code = merged.get('syllabus_code')
         if not syll_code and merged.get('chapter'):
@@ -6213,24 +6161,33 @@ def import_questions_txt():
         elif syll_code and looks_like_syllabus_code(syll_code):
             syll_code = normalize_syllabus_code(syll_code)
 
-        det_subj, det_chap = None, None
-        if merged.get('paper') and syll_code:
-            _det = detect_subject_chapter_from_syllabus(merged.get('paper'), syll_code)
-            if isinstance(_det, dict):
-                det_subj = _det.get('subject')
-                det_chap = _det.get('chapter')
+        syl_def = detect_syllabus_defaults(merged.get('paper'), syll_code) if merged.get('paper') else {}
+        if syl_def.get('syllabus_code'):
+            syll_code = syl_def['syllabus_code']
+        if not merged.get('institution') and syl_def.get('institution'):
+            merged['institution'] = syl_def['institution']
+        if not merged.get('level') and syl_def.get('level'):
+            merged['level'] = syl_def['level']
+        if not merged.get('alias') and syl_def.get('alias'):
+            merged['alias'] = syl_def['alias']
+
+        required = ('date', 'institution', 'level', 'question_number')
+        missing = [r for r in required if r not in merged]
+        if missing:
+            print_colored(f"[!] Skipping block: missing {', '.join(missing)}", COLORS.YELLOW)
+            continue
 
         db_q = {
             'question_date': merged.get('date'),
             'institution': merged.get('institution'),
             'level': merged.get('level'),
             'alias': merged.get('alias'),
-            'subject': det_subj or merged.get('subject'),
+            'subject': syl_def.get('subject') or merged.get('subject'),
             'paper': merged.get('paper'),
-            'group': merged.get('group'),
+            'group': syl_def.get('group') or merged.get('group'),
             'marks': merged.get('marks'),
             'marks_breakdown': merged.get('marks_breakdown'),
-            'chapter': det_chap or merged.get('chapter'),
+            'chapter': syl_def.get('chapter') or merged.get('chapter'),
             'syllabus_code': syll_code,
             'question_number': merged.get('question_number'),
             'nepali_transcription': merged.get('nepali'),
@@ -6461,10 +6418,19 @@ def import_questions_json():
     no_change = 0
     skipped = 0
 
-    fields = ['question_date', 'institution', 'subject', 'paper', 'group',
-            'marks', 'marks_breakdown', 'chapter', 'question_number',
-            'nepali_transcription', 'english_transcription', 'level', 'notes',
-            'feedback_true', 'feedback_false', 'exam_type']
+    fields = [
+        'question_date', 'institution', 'institution_abbr', 'level', 'alias',
+        'paper', 'group', 'subject', 'chapter', 'syllabus_code',
+        'question_number', 'marks', 'marks_breakdown',
+        'nepali_transcription', 'english_transcription', 'notes',
+        'source', 'type', 'exam_type',
+        'general_feedback', 'fraction_correct', 'fraction_wrong',
+        'shuffle_answers', 'show_num_correct',
+        'correct_feedback', 'partially_correct_feedback', 'incorrect_feedback',
+        'response_lines', 'attachments', 'filetypes', 'maxbytes',
+        'grader_info', 'penalty', 'feedback_true', 'feedback_false',
+        'passage_id',
+    ]
     escaped_fields = [f"`{f}`" if f == 'group' else f for f in fields]
 
     total = len(rows)

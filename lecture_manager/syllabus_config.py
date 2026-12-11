@@ -38,16 +38,16 @@ def get_syllabus(syllabus_key):
     return row
 
 
-def add_syllabus(syllabus_key, display_name, level=None, description=None, alias=None):
+def add_syllabus(syllabus_key, display_name, level=None, description=None, alias=None, institution=None, institution_abbr=None):
     conn = get_connection()
     cursor = conn.cursor()
     try:
         cursor.execute("SELECT COALESCE(MAX(display_order), 0) FROM syllabi")
         next_order = (cursor.fetchone()[0] or 0) + 10
         cursor.execute("""
-            INSERT INTO syllabi (syllabus_key, display_name, level, alias, description, display_order)
-            VALUES (%s, %s, %s, %s, %s, %s)
-        """, (syllabus_key, display_name, level, alias, description, next_order))
+            INSERT INTO syllabi (syllabus_key, display_name, level, alias, institution, institution_abbr, description, display_order)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """, (syllabus_key, display_name, level, alias, institution, institution_abbr, description, next_order))
         conn.commit()
         return cursor.lastrowid
     except Exception as e:
@@ -58,7 +58,7 @@ def add_syllabus(syllabus_key, display_name, level=None, description=None, alias
 
 
 def update_syllabus(syllabus_id, **fields):
-    allowed = {'display_name', 'level', 'alias', 'description', 'active', 'display_order', 'syllabus_key'}
+    allowed = {'display_name', 'level', 'alias', 'institution', 'institution_abbr', 'description', 'active', 'display_order', 'syllabus_key'}
     updates = {k: v for k, v in fields.items() if k in allowed}
     if not updates:
         return False
@@ -67,8 +67,9 @@ def update_syllabus(syllabus_id, **fields):
     cursor = conn.cursor()
     cursor.execute(f"UPDATE syllabi SET {sets} WHERE id = %s",
                    (*updates.values(), syllabus_id))
+    ok = True
     synced_q = 0
-    if ok and ('alias' in updates or 'level' in updates):
+    if ok and ('alias' in updates or 'level' in updates or 'institution' in updates or 'institution_abbr' in updates):
         q_sets = []
         q_params = []
         if 'alias' in updates:
@@ -77,6 +78,12 @@ def update_syllabus(syllabus_id, **fields):
         if 'level' in updates:
             q_sets.append("level = %s")
             q_params.append(updates['level'])
+        if 'institution' in updates:
+            q_sets.append("institution = %s")
+            q_params.append(updates['institution'])
+        if 'institution_abbr' in updates:
+            q_sets.append("institution_abbr = %s")
+            q_params.append(updates['institution_abbr'])
 
         cursor.execute("SELECT paper_key FROM papers WHERE syllabus_id = %s", (syllabus_id,))
         paper_keys = [r[0] for r in cursor.fetchall() if r and r[0]]
@@ -576,6 +583,8 @@ def export_syllabus(filepath, syllabus_id=None, verbose=True):
             "display_name": syl["display_name"],
             "level": syl.get("level"),
             "alias": syl.get("alias"),
+            "institution": syl.get("institution"),
+            "institution_abbr": syl.get("institution_abbr"),
             "description": syl.get("description"),
             "display_order": syl.get("display_order", 0),
             "papers": papers_out,
@@ -811,6 +820,8 @@ def import_syllabus(filepath, merge=True, target_syllabus_id=None,
         syl_level = syl_spec.get("level")
         syl_name = syl_spec.get("display_name", syllabus_key)
         syl_alias = (syl_spec.get("alias") or "").strip() or None
+        syl_institution = (syl_spec.get("institution") or "").strip() or None
+        syl_institution_abbr = (syl_spec.get("institution_abbr") or "").strip() or None
         if not syl_alias and syl_level is not None and str(syl_level).strip():
             # Infer alias dynamically from existing DB syllabi/questions sharing this level
             try:
@@ -864,11 +875,13 @@ def import_syllabus(filepath, merge=True, target_syllabus_id=None,
             syllabi_existing += 1
             if update_existing:
                 upd = {}
-                for k, v in (('display_name',  syl_name),
-                             ('level',         syl_level),
-                             ('alias',         syl_alias),
-                             ('description',   syl_spec.get('description')),
-                             ('display_order', syl_spec.get('display_order'))):
+                for k, v in (('display_name',     syl_name),
+                             ('level',            syl_level),
+                             ('alias',            syl_alias),
+                             ('institution',      syl_institution),
+                             ('institution_abbr', syl_institution_abbr),
+                             ('description',      syl_spec.get('description')),
+                             ('display_order',    syl_spec.get('display_order'))):
                     if v is None:
                         continue
                     if existing_syl.get(k) != v:
@@ -882,6 +895,8 @@ def import_syllabus(filepath, merge=True, target_syllabus_id=None,
                 level=syl_level,
                 description=syl_spec.get("description"),
                 alias=syl_alias,
+                institution=syl_institution,
+                institution_abbr=syl_institution_abbr,
             )
             if not syllabus_id:
                 continue

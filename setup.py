@@ -94,11 +94,12 @@ setup(
         "google-auth-oauthlib>=0.4.0",
         "tqdm>=4.60.0",
 
-        # HTML/text processing (question bank & article reader)
+        # HTML/text processing & PDF question paper export
         "beautifulsoup4>=4.9.0",
         "html2text>=2020.1.16",
         "tabulate>=0.8.9",
         "bleach>=6.0.0",                 # HTML sanitisation for exports
+        "weasyprint>=60.0",              # Vector text-based PDF exam paper export
 
         # Article extraction (Instapaper offline reader)
         "readability-lxml>=0.8.1",
