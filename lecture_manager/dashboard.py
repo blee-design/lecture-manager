@@ -3,7 +3,7 @@
 import os
 import re
 import subprocess
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections import Counter
 from .db import get_connection, TABLE_NAME
 from .file_manager import ROOT_DIR, collect_tally_data, show_paper_breakdown, collect_facebook_tally_data, _papers
@@ -130,6 +130,253 @@ def _bar(pct, width=24, fill='█', empty='░'):
     return fill * filled + empty * (width - filled)
 
 
+def get_pomodoro_summary():
+    """Collect study momentum metrics from Pomodoro tables (graceful fallback)."""
+    data = {
+        'available': False,
+        'today_sessions': 0,
+        'today_min': 0,
+        'week_min': 0,
+        'month_min': 0,
+        'daily_goal': 12,
+        'weekly_goal_hours': 10,
+        'monthly_goal_hours': 40,
+        'streak': 0,
+        'studied_today': False,
+        'top_week_subject': None,
+        'pending_tasks': 0,
+        'high_priority_tasks': 0,
+    }
+    conn = None
+    cursor = None
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        # Settings
+        try:
+            cursor.execute("SELECT * FROM pomodoro_settings WHERE id = 1")
+            cfg = cursor.fetchone()
+            if cfg:
+                data['daily_goal'] = int(cfg.get('daily_goal') or 12)
+                data['weekly_goal_hours'] = int(cfg.get('weekly_goal_hours') or 10)
+                data['monthly_goal_hours'] = int(cfg.get('monthly_goal_hours') or 40)
+        except Exception:
+            pass
+
+        # Today, Week, Month work sessions & minutes
+        cursor.execute("""
+            SELECT
+                SUM(CASE WHEN DATE(timestamp) = CURDATE() THEN 1 ELSE 0 END) AS today_sessions,
+                COALESCE(SUM(CASE WHEN DATE(timestamp) = CURDATE() THEN duration_min ELSE 0 END), 0) AS today_min,
+                COALESCE(SUM(CASE WHEN DATE(timestamp) >= DATE_SUB(CURDATE(), INTERVAL (DAYOFWEEK(CURDATE()) - 1) DAY)
+                                  THEN duration_min ELSE 0 END), 0) AS week_min,
+                COALESCE(SUM(CASE WHEN DATE(timestamp) >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+                                  THEN duration_min ELSE 0 END), 0) AS month_min
+            FROM pomodoro_log
+            WHERE phase = 'work'
+        """)
+        row = cursor.fetchone()
+        if row:
+            data['today_sessions'] = int(row['today_sessions'] or 0)
+            data['today_min'] = int(row['today_min'] or 0)
+            data['week_min'] = int(row['week_min'] or 0)
+            data['month_min'] = int(row['month_min'] or 0)
+            data['available'] = True
+
+        # Streak (active if studied today or yesterday)
+        cursor.execute("""
+            SELECT DISTINCT DATE(timestamp) AS study_date
+            FROM pomodoro_log
+            WHERE phase = 'work'
+            ORDER BY study_date DESC
+        """)
+        dates = {r['study_date'] for r in cursor.fetchall() if r.get('study_date')}
+        today = datetime.now().date()
+        data['studied_today'] = today in dates
+        check = today if data['studied_today'] else (today - timedelta(days=1))
+        streak = 0
+        while check in dates:
+            streak += 1
+            check -= timedelta(days=1)
+        data['streak'] = streak
+
+        # Top subject in last 7 days
+        try:
+            cursor.execute("""
+                SELECT subject, COALESCE(SUM(duration_min), 0) AS mins
+                FROM pomodoro_log
+                WHERE phase = 'work'
+                  AND timestamp >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+                  AND subject IS NOT NULL AND subject != ''
+                GROUP BY subject
+                ORDER BY mins DESC
+                LIMIT 1
+            """)
+            top_sub = cursor.fetchone()
+            if top_sub:
+                data['top_week_subject'] = (top_sub['subject'], int(top_sub['mins'] or 0))
+        except Exception:
+            pass
+
+        # Pending tasks
+        try:
+            cursor.execute("""
+                SELECT
+                    COUNT(*) AS total_pending,
+                    SUM(CASE WHEN LOWER(COALESCE(priority, '')) = 'high' THEN 1 ELSE 0 END) AS high_prio
+                FROM pomodoro_tasks
+                WHERE COALESCE(completed, 0) = 0
+            """)
+            trow = cursor.fetchone()
+            if trow:
+                data['pending_tasks'] = int(trow['total_pending'] or 0)
+                data['high_priority_tasks'] = int(trow['high_prio'] or 0)
+        except Exception:
+            pass
+
+    except Exception:
+        pass
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+    return data
+
+
+def get_syllabus_and_qb_summary():
+    """Collect syllabus coverage and Question Bank stats (graceful fallback)."""
+    data = {
+        'active_subjects': 0,
+        'active_chapters': 0,
+        'covered_syllabi': 0,
+        'untagged_lectures': 0,
+        'total_questions': 0,
+        'qb_top_subjects': [],
+    }
+    conn = None
+    cursor = None
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        # Lecture syllabus coverage
+        cursor.execute(f"""
+            SELECT
+                COUNT(DISTINCT CASE WHEN syllabus_id IS NOT NULL AND syllabus_id != '' THEN syllabus_id END) AS covered,
+                SUM(CASE WHEN syllabus_id IS NULL OR syllabus_id = '' THEN 1 ELSE 0 END) AS untagged
+            FROM {TABLE_NAME}
+        """)
+        lrow = cursor.fetchone()
+        if lrow:
+            data['covered_syllabi'] = int(lrow['covered'] or 0)
+            data['untagged_lectures'] = int(lrow['untagged'] or 0)
+
+        # Active subjects & chapters
+        try:
+            cursor.execute("SELECT COUNT(*) AS cnt FROM subjects WHERE COALESCE(active, 1) = 1")
+            data['active_subjects'] = int((cursor.fetchone() or {}).get('cnt') or 0)
+            cursor.execute("SELECT COUNT(*) AS cnt FROM chapters WHERE COALESCE(active, 1) = 1")
+            data['active_chapters'] = int((cursor.fetchone() or {}).get('cnt') or 0)
+        except Exception:
+            pass
+
+        # Question Bank
+        try:
+            cursor.execute("SELECT COUNT(*) AS cnt FROM questions")
+            data['total_questions'] = int((cursor.fetchone() or {}).get('cnt') or 0)
+            if data['total_questions'] > 0:
+                cursor.execute("""
+                    SELECT subject, COUNT(*) AS cnt
+                    FROM questions
+                    WHERE subject IS NOT NULL AND subject != ''
+                    GROUP BY subject
+                    ORDER BY cnt DESC
+                    LIMIT 3
+                """)
+                data['qb_top_subjects'] = [
+                    (r['subject'], int(r['cnt'] or 0)) for r in cursor.fetchall()
+                ]
+        except Exception:
+            pass
+
+    except Exception:
+        pass
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+    return data
+
+
+def build_smart_insights(tally, pomo, qb_sys, fb_tally):
+    """Generate prioritized actionable recommendations for the user."""
+    insights = []
+
+    missing = len(tally['missing'])
+    orphan = len(tally['orphan'])
+    mismatched = len(tally['mismatched'])
+    unresolved = tally['unresolved']
+    file_issues = missing + orphan + mismatched + unresolved
+    if file_issues > 0:
+        insights.append((
+            COLORS.YELLOW,
+            f"⚠️  {file_issues} library file issue(s) — run Tally (menu 3 → 5) to resolve."
+        ))
+
+    untagged = qb_sys.get('untagged_lectures', 0)
+    if untagged > 0:
+        insights.append((
+            COLORS.CYAN,
+            f"🏷️  {untagged} lecture(s) missing a Syllabus ID — assign to improve coverage."
+        ))
+
+    fb_issues = len(fb_tally.get('missing', [])) + len(fb_tally.get('orphan', []))
+    if fb_issues > 0:
+        insights.append((
+            COLORS.YELLOW,
+            f"📘  {fb_issues} Facebook sync issue(s) detected."
+        ))
+
+    if pomo.get('available'):
+        streak = pomo['streak']
+        today_s = pomo['today_sessions']
+        goal = pomo['daily_goal']
+        if streak > 0 and not pomo['studied_today']:
+            insights.append((
+                COLORS.RED,
+                f"🔥  Protect your {streak}-day streak — log a Pomodoro session today!"
+            ))
+        elif today_s < goal:
+            rem = goal - today_s
+            insights.append((
+                COLORS.CYAN,
+                f"⏱️  {rem} Pomodoro(s) remaining for today's goal ({today_s}/{goal})."
+            ))
+        else:
+            insights.append((
+                COLORS.GREEN,
+                f"🎉  Daily Pomodoro goal achieved ({today_s}/{goal})!"
+            ))
+
+        if pomo['high_priority_tasks'] > 0:
+            insights.append((
+                COLORS.MAGENTA,
+                f"📌  {pomo['high_priority_tasks']} high-priority task(s) pending ({pomo['pending_tasks']} total)."
+            ))
+        elif pomo['pending_tasks'] > 0:
+            insights.append((
+                COLORS.BLUE,
+                f"📝  {pomo['pending_tasks']} pending Pomodoro task(s) in queue."
+            ))
+
+    if not insights:
+        insights.append((COLORS.GREEN, "✅  Everything is synced and on track!"))
+    return insights
+
+
 def show_dashboard():
     """Display a beautiful terminal dashboard with library statistics."""
 
@@ -150,6 +397,9 @@ def show_dashboard():
     recent = get_recent_records(5)
     top_lecturers = get_top_lecturers(5)
     top_subjects = get_subject_counts(5)
+    pomo = get_pomodoro_summary()
+    qb_sys = get_syllabus_and_qb_summary()
+    fb_tally = collect_facebook_tally_data()
 
     # ---------- Title banner ----------
     now = datetime.now().strftime('%Y-%m-%d %H:%M')
@@ -194,7 +444,12 @@ def show_dashboard():
     print(_box_line(mismatched_cell + "     " + unresolved_cell))
     print(_box_blank())
 
-    # Health summary
+    # Sync score & health summary
+    sync_pct = (correctly_placed / total_records * 100.0) if total_records else 100.0
+    sync_color = COLORS.GREEN if sync_pct >= 98 else (COLORS.YELLOW if sync_pct >= 85 else COLORS.RED)
+    sync_bar = _bar(sync_pct, width=22)
+    print(_box_line(f"Sync Score : {color_text(sync_bar, sync_color)}  {sync_pct:5.1f}%"))
+
     if missing == 0 and mismatched == 0 and unresolved == 0 and orphan == 0:
         health = color_text("✅  Library is perfectly synced.", COLORS.GREEN)
     else:
@@ -203,6 +458,79 @@ def show_dashboard():
     print(_box_blank())
     print(_box_footer())
     print()
+
+    # ---------- Smart Insights & Next Actions ----------
+    insights = build_smart_insights(tally, pomo, qb_sys, fb_tally)
+    print(_box_header("🧠  SMART INSIGHTS & NEXT ACTIONS"))
+    print(_box_blank())
+    for col, msg in insights:
+        text = msg if _visible_len(msg) <= BOX_WIDTH - 4 else msg[:BOX_WIDTH - 7] + "..."
+        print(_box_line(color_text(text, col)))
+    print(_box_blank())
+    print(_box_footer())
+    print()
+
+    # ---------- Study Momentum (Pomodoro) ----------
+    if pomo['available']:
+        print(_box_header("⏱️   STUDY MOMENTUM (POMODORO)"))
+        print(_box_blank())
+        goal = pomo['daily_goal'] or 1
+        today_pct = min(100.0, pomo['today_sessions'] / goal * 100.0)
+        today_bar = _bar(today_pct, width=18)
+        today_col = COLORS.GREEN if pomo['today_sessions'] >= goal else COLORS.CYAN
+        print(_box_line(
+            f"Today      : {color_text(today_bar, today_col)}  "
+            f"{pomo['today_sessions']}/{goal} ({pomo['today_min']}m)"
+        ))
+
+        streak_txt = f"🔥 {pomo['streak']}-day" + ("" if pomo['studied_today'] else " (pending today)")
+        week_hrs = pomo['week_min'] / 60.0
+        month_hrs = pomo['month_min'] / 60.0
+        week_str = f"{week_hrs:.1f}h / {pomo['weekly_goal_hours']}h"
+        month_str = f"{month_hrs:.1f}h / {pomo['monthly_goal_hours']}h"
+        print(_box_line(
+            f"Streak     : {color_text(streak_txt, COLORS.YELLOW if pomo['streak'] else COLORS.RED)}"
+        ))
+        print(_box_line(
+            f"Week / Mo  : {color_text(week_str, COLORS.BLUE)}   "
+            f"Month: {color_text(month_str, COLORS.MAGENTA)}"
+        ))
+        if pomo['top_week_subject']:
+            sub_name, sub_mins = pomo['top_week_subject']
+            sub_short = sub_name if len(sub_name) <= 32 else sub_name[:29] + "..."
+            print(_box_line(f"7d Top Sub : {color_text(sub_short, COLORS.GREEN)} ({sub_mins}m)"))
+        print(_box_line(
+            f"Tasks Queue: {pomo['pending_tasks']} pending  "
+            f"(high priority: {color_text(str(pomo['high_priority_tasks']), COLORS.RED if pomo['high_priority_tasks'] else COLORS.GREEN)})"
+        ))
+        print(_box_blank())
+        print(_box_footer())
+        print()
+
+    # ---------- Syllabus & Question Bank ----------
+    if qb_sys['active_subjects'] or qb_sys['total_questions']:
+        print(_box_header("🎯  SYLLABUS & QUESTION BANK"))
+        print(_box_blank())
+        print(_box_line(
+            f"Syllabus   : {color_text(str(qb_sys['active_subjects']), COLORS.CYAN)} subjects, "
+            f"{color_text(str(qb_sys['active_chapters']), COLORS.CYAN)} chapters  "
+            f"({qb_sys['covered_syllabi']} IDs covered)"
+        ))
+        if qb_sys['active_chapters'] > 0:
+            cov_pct = min(100.0, qb_sys['covered_syllabi'] / qb_sys['active_chapters'] * 100.0)
+            cov_bar = _bar(cov_pct, width=20)
+            print(_box_line(f"Coverage   : {color_text(cov_bar, COLORS.GREEN)}  {cov_pct:5.1f}%"))
+        print(_box_line(
+            f"Questions  : {color_text(str(qb_sys['total_questions']), COLORS.MAGENTA)} total in Question Bank"
+        ))
+        if qb_sys['qb_top_subjects']:
+            top_qb = ", ".join(f"{s[:16]} ({c})" for s, c in qb_sys['qb_top_subjects'])
+            if len(top_qb) > BOX_WIDTH - 17:
+                top_qb = top_qb[:BOX_WIDTH - 20] + "..."
+            print(_box_line(f"QB Top Sub : {top_qb}"))
+        print(_box_blank())
+        print(_box_footer())
+        print()
 
     # ---------- Storage per paper ----------
     if paper_sizes:
@@ -279,7 +607,6 @@ def show_dashboard():
         print()
 
     # ---------- Facebook ----------
-    fb_tally = collect_facebook_tally_data()
     if fb_tally['total_entries'] > 0 or fb_tally['orphan'] or fb_tally['missing']:
         print(_box_header("📘  FACEBOOK"))
         print(_box_blank())

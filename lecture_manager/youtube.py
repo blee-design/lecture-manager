@@ -158,15 +158,11 @@ def fetch_youtube_title(video_id):
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
-        'extract_flat': True,           # fetch only metadata
+        'extract_flat': True,
         'skip_download': True,
+        'ignore_no_formats_error': True,
         'ignoreerrors': True,
-        'extractor_args': {
-            'youtube': {
-                'player_client': ['android', 'web'],  # fallback clients
-                'skip': ['hls', 'dash'],
-            }
-        }
+        'remote_components': ['ejs:github'],
     }
 
     # Prefer cookies.txt if it exists
@@ -178,12 +174,24 @@ def fetch_youtube_title(video_id):
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
-            if info and isinstance(info, dict):
+            if info and isinstance(info, dict) and info.get('title'):
                 return info.get('title')
-            return None
     except Exception as e:
-        print_colored(f"[!] Error fetching title for {video_id}: {e}", COLORS.RED)
-        return None
+        print_colored(f"[!] yt-dlp title fetch failed for {video_id}: {e}", COLORS.YELLOW)
+
+    # Fallback: YouTube oEmbed (no format/JS challenge needed)
+    try:
+        import urllib.request
+        import json
+        oembed_url = f"https://www.youtube.com/oembed?url={url}&format=json"
+        with urllib.request.urlopen(oembed_url, timeout=8) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+            if data.get('title'):
+                return data['title']
+    except Exception:
+        pass
+
+    return None
 
 def get_embed_link(video_id):
     return f"https://www.youtube.com/embed/{video_id}"
