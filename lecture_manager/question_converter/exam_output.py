@@ -811,7 +811,7 @@ def create_exam_html(questions, output_file, verbose=False, time_minutes=90, pas
                         <div class="signature-line"><div class="line"></div><div>Student Signature</div></div>
                         <div class="signature-line"><div class="line"></div><div>Examiner's Seal</div></div>
                     </div>
-                    <div class="awarded-by">🏆 Awarded by: Udaya Raj Joshi 🏆</div>
+                    <div class="awarded-by">🏆 Awarded by: {self._get_awarded_by()} 🏆</div>
                     <button onclick="downloadAnswersCSV()">📥 Download Answers (CSV)</button>
                     <button onclick="location.reload()">⟳ Reload</button>
                 </div>
@@ -854,7 +854,7 @@ def create_exam_html(questions, output_file, verbose=False, time_minutes=90, pas
                         <div class="signature-line"><div class="line"></div><div>Student Signature</div></div>
                         <div class="signature-line"><div class="line"></div><div>Examiner's Seal</div></div>
                     </div>
-                    <div class="awarded-by">🏆 Awarded by: Udaya Raj Joshi 🏆</div>
+                    <div class="awarded-by">🏆 Awarded by: {self._get_awarded_by()} 🏆</div>
                     <button onclick="downloadAnswersCSV()">📥 Download Answers (CSV)</button>
                     <button onclick="location.reload()">⟳ Reload</button>
                 </div>

@@ -47,10 +47,12 @@ WEB_DEBUG = False
 
 def show_banner():
     from . import __version__
+    from .app_config import get_setting
     width = 60
     title = f"LECTURE MANAGER  v{__version__}"
-    subtitle = "Manage your lecture library with style"
-    owner = "By Udaya Raj Joshi"
+    subtitle = get_setting("app_subtitle", "Manage your lecture library with style")
+    user_name = get_setting("user_name", "Udaya Raj Joshi")
+    owner = f"By {user_name}" if user_name else ""
 
     # Build box with fixed width
     top = "╔" + "═" * width + "╗"
@@ -1423,9 +1425,14 @@ def main():
         ],
         '4': [
             ("⚙️ Edit database configuration", edit_config),
+            ("🎛️ App Configuration Manager (Identity, Pomodoro, Defaults)", lambda: __import__('lecture_manager.app_config', fromlist=['config_menu']).config_menu()),
         ],
         '5': [
-            ("🌐 Start web interface", lambda: run_web_server(host='0.0.0.0', debug=WEB_DEBUG)),
+            ("🌐 Start web interface", lambda: run_web_server(
+                host=__import__('lecture_manager.app_config', fromlist=['get_setting']).get_setting('web_host', '0.0.0.0'),
+                port=__import__('lecture_manager.app_config', fromlist=['get_setting']).get_setting('web_port', 5000),
+                debug=__import__('lecture_manager.app_config', fromlist=['get_setting']).get_setting('web_debug', WEB_DEBUG),
+            )),
             ("📈 Show library dashboard", show_dashboard),
         ],
         '6': [

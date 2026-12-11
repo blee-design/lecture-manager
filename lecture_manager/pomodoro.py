@@ -17,10 +17,9 @@ signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 print("🚀 LOADING POMODORO MODULE")
 
-# Session types available in the Pomodoro dropdown.
-# Add or remove freely — the DB stores whatever you pick.
-# Stats and charts update automatically the moment a new type is logged.
-SESSION_TYPES = [
+from .app_config import get_setting, set_setting
+
+DEFAULT_SESSION_TYPES = [
     "study",
     "class",
     "revision",
@@ -29,6 +28,12 @@ SESSION_TYPES = [
     "quiz",
     "newspaper",
 ]
+
+def get_session_types():
+    types = get_setting("pomodoro_session_types", DEFAULT_SESSION_TYPES)
+    return types if types else list(DEFAULT_SESSION_TYPES)
+
+SESSION_TYPES = get_session_types()
 
 def load_quotes():
     """Load quotes from quotes.txt. Return empty list if file not found or empty."""
@@ -2947,6 +2952,11 @@ class PomodoroApp:
         _add("Weekly goal (hours):", d_weekly)
         _add("Monthly goal (hours):", d_month)
 
+        d_types = tk.StringVar(value=", ".join(get_session_types()))
+        ttk.Label(outer, text="Session types:").grid(row=row, column=0, sticky=tk.W, pady=4, padx=(0, 15))
+        ttk.Entry(outer, textvariable=d_types, width=26).grid(row=row, column=1, sticky=tk.EW, pady=4)
+        row += 1
+
         def save_and_close():
             try:
                 work   = int(d_work.get())
@@ -2973,6 +2983,12 @@ class PomodoroApp:
                 "monthly_goal_hours": month,
             })
             self.save_config(self.config)
+
+            new_types = [t.strip() for t in d_types.get().split(",") if t.strip()]
+            if new_types:
+                global SESSION_TYPES
+                set_setting("pomodoro_session_types", new_types)
+                SESSION_TYPES = new_types
 
             # Live-update anything the timer shows
             if not self.timer_running:
