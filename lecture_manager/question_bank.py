@@ -1199,6 +1199,42 @@ def add_question(date, institution, subject, paper, group, marks, chapter,
     if notes == '':
         notes = None
 
+    # Apply student-friendly default feedback when omitted (CLI + all imports)
+    qt = (q_type or 'essay').strip().lower()
+    if qt == 'multichoice':
+        if not correct_feedback:
+            correct_feedback = "✅ Correct! Great job."
+        if not partially_correct_feedback:
+            partially_correct_feedback = "🟡 Partially correct — review the key points and try again."
+        if not incorrect_feedback:
+            incorrect_feedback = "❌ Incorrect. Review the explanation below and keep practicing!"
+    elif qt == 'matching':
+        if not correct_feedback:
+            correct_feedback = "✅ Correct! All pairs matched accurately."
+        if not partially_correct_feedback:
+            partially_correct_feedback = "🟡 Partially correct — some pairs need another look."
+        if not incorrect_feedback:
+            incorrect_feedback = "❌ Incorrect. Review the explanation below and try matching again!"
+    elif qt == 'truefalse':
+        is_true = True
+        if options:
+            for o in options:
+                if str(o.get('text', '')).strip().lower() == 'true':
+                    is_true = bool(o.get('correct')) or float(o.get('fraction') or 0) > 0
+                    break
+        if not feedback_true:
+            feedback_true = (
+                "✅ Correct! Well done — this statement is true."
+                if is_true else
+                "❌ Not quite. This statement is false — review the explanation below."
+            )
+        if not feedback_false:
+            feedback_false = (
+                "❌ Not quite. This statement is actually true — review the explanation below."
+                if is_true else
+                "✅ Correct! Well done — this statement is indeed false."
+            )
+
     # Auto-detect institution, level, alias, subject, chapter, and group from paper + syllabus_code
     if paper:
         syl_def = detect_syllabus_defaults(paper, syllabus_code)
