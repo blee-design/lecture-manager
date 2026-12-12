@@ -8,6 +8,21 @@
     <input type="text" class="form-control" id="video_id" name="video_id" value="{{ record.video_id if record else '' }}" required>
   </div>
   <div class="mb-3">
+    <label for="video_title" class="form-label">Video Title (optional — auto-fetched if blank)</label>
+    <input type="text" class="form-control" id="video_title" name="video_title" value="{{ record.video_title if record and record.video_title else '' }}">
+  </div>
+  <div class="mb-3">
+    <label for="paper" class="form-label">Paper</label>
+    <select class="form-select" id="paper" name="paper">
+      <option value="">-- Select Paper --</option>
+      {% for p in papers %}
+        <option value="{{ p.paper_key }}" {% if record and record.paper == p.paper_key %}selected{% endif %}>
+          {{ p.display_name }} ({{ p.paper_key }})
+        </option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="mb-3">
     <label for="syllabus_id" class="form-label">Syllabus ID</label>
     <input type="text" class="form-control" id="syllabus_id" name="syllabus_id" value="{{ record.syllabus_id if record else '' }}">
   </div>
@@ -37,7 +52,11 @@
   </div>
   <div class="mb-3">
     <label for="mirror_id" class="form-label">Mirror Video ID</label>
-    <input type="text" class="form-control" id="mirror_id" name="mirror_id" value="{{ record.mirror_video_id if record else '' }}">
+    <input type="text" class="form-control" id="mirror_id" name="mirror_id" value="{{ record.mirror_video_id if record and record.mirror_video_id else '' }}">
+  </div>
+  <div class="mb-3">
+    <label for="source" class="form-label">Source</label>
+    <input type="text" class="form-control" id="source" name="source" value="{{ record.source if record and record.source else '' }}">
   </div>
   <div class="mb-3">
     <label for="notes" class="form-label">Notes</label>

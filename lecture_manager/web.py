@@ -823,11 +823,12 @@ def add_lecture_guided():
 @readonly_guard
 def add_lecture_web():
     if request.method == 'POST':
-        video_id = request.form.get('video_id')
+        video_id = (request.form.get('video_id') or '').strip()
         if not video_id:
             flash('Video ID is required', 'danger')
             return redirect(url_for('add_lecture_web'))
-        title = fetch_youtube_title(video_id) or ''
+        title = (request.form.get('video_title') or '').strip() or (fetch_youtube_title(video_id) or '')
+        paper = request.form.get('paper') or None
         syllabus_id = request.form.get('syllabus_id')
         subject = request.form.get('subject')
         chapter = request.form.get('chapter')
@@ -836,6 +837,7 @@ def add_lecture_web():
         nepali_date = request.form.get('nepali_date')
         time_str = request.form.get('time')
         mirror_id = request.form.get('mirror_id') or None
+        source = request.form.get('source') or None
         notes = request.form.get('notes') or None
 
         conn = get_connection()
@@ -843,9 +845,9 @@ def add_lecture_web():
         try:
             cursor.execute(f"""
                 INSERT INTO {TABLE_NAME}
-                (video_id, mirror_video_id, video_title, syllabus_id, subject, chapter, topic, lecturer, nepali_date, time, notes)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (video_id, mirror_id, title, syllabus_id, subject, chapter, topic, lecturer, nepali_date, time_str, notes))
+                (video_id, mirror_video_id, video_title, paper, syllabus_id, subject, chapter, topic, lecturer, nepali_date, time, source, notes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (video_id, mirror_id, title, paper, syllabus_id, subject, chapter, topic, lecturer, nepali_date, time_str, source, notes))
             conn.commit()
             flash('Lecture added successfully!', 'success')
         except Exception as e:
@@ -854,7 +856,7 @@ def add_lecture_web():
             cursor.close()
             conn.close()
         return redirect(url_for('lectures'))
-    return render_template('add_edit.html', record=None, title='Add Lecture')
+    return render_template('add_edit.html', record=None, title='Add Lecture', papers=SC.get_papers())
 
 @app.route('/lecture/edit/<int:id>', methods=['GET', 'POST'])
 @readonly_guard
@@ -869,10 +871,11 @@ def edit_lecture_web(id):
         flash('Record not found', 'danger')
         return redirect(url_for('lectures'))
     if request.method == 'POST':
-        video_id = request.form.get('video_id')
+        video_id = (request.form.get('video_id') or '').strip()
         if not video_id:
             flash('Video ID is required', 'danger')
             return redirect(url_for('edit_lecture_web', id=id))
+        paper = request.form.get('paper') or None
         syllabus_id = request.form.get('syllabus_id')
         subject = request.form.get('subject')
         chapter = request.form.get('chapter')
@@ -881,24 +884,26 @@ def edit_lecture_web(id):
         nepali_date = request.form.get('nepali_date')
         time_str = request.form.get('time')
         mirror_id = request.form.get('mirror_id') or None
+        source = request.form.get('source') or None
         notes = request.form.get('notes') or None
 
-        if video_id != record['video_id']:
-            new_title = fetch_youtube_title(video_id)
+        submitted_title = (request.form.get('video_title') or '').strip()
+        if video_id != record['video_id'] and (not submitted_title or submitted_title == (record.get('video_title') or '').strip()):
+            new_title = fetch_youtube_title(video_id) or ''
         else:
-            new_title = record['video_title']
+            new_title = submitted_title or record.get('video_title')
 
         conn = get_connection()
         cursor = conn.cursor()
         try:
             cursor.execute(f"""
                 UPDATE {TABLE_NAME}
-                SET video_id = %s, mirror_video_id = %s, video_title = %s,
+                SET video_id = %s, mirror_video_id = %s, video_title = %s, paper = %s,
                     syllabus_id = %s, subject = %s, chapter = %s, topic = %s,
-                    lecturer = %s, nepali_date = %s, time = %s, notes = %s
+                    lecturer = %s, nepali_date = %s, time = %s, source = %s, notes = %s
                 WHERE id = %s
-            """, (video_id, mirror_id, new_title, syllabus_id, subject, chapter, topic,
-                  lecturer, nepali_date, time_str, notes, id))
+            """, (video_id, mirror_id, new_title, paper, syllabus_id, subject, chapter, topic,
+                  lecturer, nepali_date, time_str, source, notes, id))
             conn.commit()
             flash('Lecture updated successfully!', 'success')
             updated_record = get_record_by_video_id(video_id)
@@ -910,7 +915,7 @@ def edit_lecture_web(id):
             cursor.close()
             conn.close()
         return redirect(url_for('lecture_detail', id=id))
-    return render_template('add_edit.html', record=record, title='Edit Lecture')
+    return render_template('add_edit.html', record=record, title='Edit Lecture', papers=SC.get_papers())
 
 @app.route('/lecture/delete/<int:id>', methods=['POST'])
 @readonly_guard
