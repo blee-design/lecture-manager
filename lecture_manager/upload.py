@@ -702,6 +702,74 @@ def update_youtube_title(youtube_upload_id, new_title, retries=3):
             else:
                 return False, f"Failed after {retries} attempts: {e}"
 
+
+def fetch_youtube_videos_metadata(video_ids, youtube=None):
+    """
+    Batch-fetch YouTube video items (snippet, status) in chunks of 50.
+    Costs only 1 quota unit per 50 videos.
+    Returns dict {video_id: video_item}. Raises QuotaExceededError on quota exhaustion.
+    """
+    if not video_ids:
+        return {}
+    if youtube is None:
+        youtube = _get_authenticated_service()
+    if not youtube:
+        raise RuntimeError("YouTube authentication failed.")
+
+    unique_ids = list(dict.fromkeys(v for v in video_ids if v))
+    results = {}
+
+    for i in range(0, len(unique_ids), 50):
+        chunk = unique_ids[i:i + 50]
+        try:
+            response = youtube.videos().list(
+                part="snippet,status",
+                id=",".join(chunk)
+            ).execute()
+            for item in response.get('items', []):
+                results[item['id']] = item
+        except HttpError as e:
+            if e.resp.status == 403 and 'quotaExceeded' in e.content.decode(errors='ignore'):
+                raise QuotaExceededError("YouTube quota exceeded. Stop processing.")
+            raise
+
+    return results
+
+
+def update_youtube_video_title_from_item(video_item, new_title, youtube=None, retries=3):
+    """
+    Update a YouTube video's title using an already-fetched video item
+    (avoids an extra videos().list call).
+    Raises QuotaExceededError if daily quota is exhausted.
+    """
+    if youtube is None:
+        youtube = _get_authenticated_service()
+    if not youtube:
+        return False, "Authentication failed."
+
+    if video_item['snippet'].get('title') == new_title:
+        return True, "Title already up-to-date."
+
+    video_item['snippet']['title'] = new_title
+
+    for attempt in range(retries):
+        try:
+            youtube.videos().update(part="snippet,status", body=video_item).execute()
+            return True, "Title updated successfully."
+        except HttpError as e:
+            if e.resp.status == 403 and 'quotaExceeded' in e.content.decode(errors='ignore'):
+                raise QuotaExceededError("YouTube quota exceeded. Stop processing.")
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt)
+                continue
+            return False, f"Failed after {retries} attempts: {e}"
+        except Exception as e:
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt)
+                continue
+            return False, f"Failed after {retries} attempts: {e}"
+
+
 def upload_video_to_youtube(record, title=None, description=None, privacy_status="private", interactive=True):
     """Upload a video, check existing, use original_filename as title, rich description."""
 
@@ -828,9 +896,9 @@ def upload_video_to_youtube(record, title=None, description=None, privacy_status
             cursor.execute("""
                 UPDATE youtube_lectures
                 SET mirror_video_id = %s, youtube_upload_id = %s, youtube_upload_status = 'uploaded',
-                    youtube_title_updated = 1
+                    youtube_title_updated = 1, youtube_synced_title = %s
                 WHERE video_id = %s
-            """, (video_id, video_id, record['video_id']))
+            """, (video_id, video_id, title[:100], record['video_id']))
             print_colored(f"[i] Set mirror ID to: {video_id}", COLORS.GREEN)
 
         conn.commit()
@@ -1067,10 +1135,11 @@ def upload_cloud_only(record, privacy_status="private",
                 youtube_upload_id    = %s,
                 youtube_upload_status = 'uploaded',
                 youtube_title_updated = 1,
+                youtube_synced_title = %s,
                 file_hash            = NULL,
                 original_filename    = NULL
             WHERE video_id = %s
-        """, (new_video_id, new_video_id, source_video_id))
+        """, (new_video_id, new_video_id, title[:100], source_video_id))
         conn.commit()
     except Exception as e:
         conn.rollback()

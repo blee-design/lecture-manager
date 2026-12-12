@@ -1239,97 +1239,142 @@ def main():
         from .upload import refresh_youtube_token
         refresh_youtube_token()
 
-    def batch_update_youtube_titles(force=False):
-        from .upload import update_youtube_title, QuotaExceededError
+    def batch_update_youtube_titles():
+        from .upload import (
+            _get_authenticated_service,
+            fetch_youtube_videos_metadata,
+            update_youtube_video_title_from_item,
+            QuotaExceededError,
+        )
         from .db import get_connection
+        from .utils import build_youtube_title
         import time
 
         conn = get_connection()
         cursor = conn.cursor(dictionary=True)
-
         cursor.execute("""
-            SELECT id, youtube_upload_id, subject, lecturer, nepali_date, time,
-                   youtube_title_updated, youtube_synced_title
+            SELECT id, youtube_upload_id, syllabus_id, subject, chapter, topic,
+                   lecturer, nepali_date, time, video_title, youtube_synced_title
             FROM youtube_lectures
             WHERE youtube_upload_id IS NOT NULL
         """)
         all_rows = cursor.fetchall()
-        if force:
-            rows = all_rows
-        else:
-            from .utils import build_youtube_title
-            rows = []
-            for r in all_rows:
-                built = (build_youtube_title(r) or '')[:100]
-                if not built:
-                    continue
-                synced = r.get('youtube_synced_title')
-                if synced is not None:
-                    if synced != built:
-                        rows.append(r)
-                elif not r.get('youtube_title_updated'):
-                    rows.append(r)
         cursor.close()
         conn.close()
 
-        if not rows:
-            print_colored("✅ No videos to update.", COLORS.GREEN)
+        to_check = []
+        skipped_local = 0
+        skipped_empty = 0
+
+        for r in all_rows:
+            expected_title = (build_youtube_title(r) or '')[:100]
+            if not expected_title:
+                skipped_empty += 1
+                continue
+            if r.get('youtube_synced_title') == expected_title:
+                skipped_local += 1
+                continue
+            to_check.append((r, expected_title))
+
+        if not to_check:
+            print_colored(
+                f"✅ All YouTube titles are already in sync (skipped locally: {skipped_local}).",
+                COLORS.GREEN,
+            )
             return
 
-        total = len(rows)
-        print_colored(f"📌 Found {total} videos to process.", COLORS.BLUE)
+        print_colored(
+            f"📌 Checking {len(to_check)} video(s) against YouTube "
+            f"(skipped {skipped_local} already-synced locally)...",
+            COLORS.BLUE,
+        )
 
-        success = 0
-        skipped = 0
+        youtube = _get_authenticated_service()
+        if not youtube:
+            print_colored("[!] YouTube authentication failed.", COLORS.RED)
+            return
+
+        try:
+            yt_items = fetch_youtube_videos_metadata(
+                [r['youtube_upload_id'] for r, _ in to_check],
+                youtube=youtube,
+            )
+        except QuotaExceededError:
+            print_colored("❌ Quota exceeded while fetching YouTube titles. Please run again tomorrow.", COLORS.RED)
+            return
+        except Exception as e:
+            print_colored(f"❌ Failed to fetch YouTube metadata: {e}", COLORS.RED)
+            return
+
+        total = len(to_check)
+        updated = 0
+        backfilled = 0
         failed = 0
         quota_exceeded = False
 
-        for idx, rec in enumerate(rows, 1):
-            # Build new title using the YouTube naming strategy (heart separator)
-            from .utils import build_youtube_title
-            new_title = build_youtube_title(rec)
-            if not new_title:
-                print_colored(f"[{idx}/{total}] Skipping (no title built)", COLORS.YELLOW)
-                skipped += 1
-                continue
+        conn2 = get_connection()
+        cur2 = conn2.cursor()
 
-            # YouTube title limit is 100 characters
-            if len(new_title) > 100:
-                new_title = new_title[:100]
+        try:
+            for idx, (rec, expected_title) in enumerate(to_check, 1):
+                vid = rec['youtube_upload_id']
+                yt_item = yt_items.get(vid)
 
-            print(f"[{idx}/{total}] Updating {rec['youtube_upload_id']} → '{new_title[:60]}...'", end=" ", flush=True)
+                if not yt_item:
+                    print_colored(f"[{idx}/{total}] ⚠️ {vid} not found on YouTube (skipped)", COLORS.YELLOW)
+                    failed += 1
+                    continue
 
-            try:
-                ok, msg = update_youtube_title(rec['youtube_upload_id'], new_title)
-                if ok:
-                    conn2 = get_connection()
-                    cur2 = conn2.cursor()
+                live_title = yt_item['snippet'].get('title', '')
+                if live_title == expected_title:
                     cur2.execute(
                         "UPDATE youtube_lectures SET youtube_title_updated = 1, youtube_synced_title = %s WHERE id = %s",
-                        (new_title, rec['id'])
+                        (expected_title, rec['id']),
                     )
                     conn2.commit()
-                    cur2.close()
-                    conn2.close()
-                    print_colored("✅", COLORS.GREEN)
-                    success += 1
-                else:
-                    print_colored(f"❌ {msg}", COLORS.RED)
+                    print_colored(f"[{idx}/{total}] ⏭️ {vid} already matches YouTube (saved locally)", COLORS.BLUE)
+                    backfilled += 1
+                    continue
+
+                print(f"[{idx}/{total}] Updating {vid} → '{expected_title[:60]}...'", end=" ", flush=True)
+                try:
+                    ok, msg = update_youtube_video_title_from_item(
+                        yt_item, expected_title, youtube=youtube
+                    )
+                    if ok:
+                        cur2.execute(
+                            "UPDATE youtube_lectures SET youtube_title_updated = 1, youtube_synced_title = %s WHERE id = %s",
+                            (expected_title, rec['id']),
+                        )
+                        conn2.commit()
+                        print_colored("✅", COLORS.GREEN)
+                        updated += 1
+                    else:
+                        print_colored(f"❌ {msg}", COLORS.RED)
+                        failed += 1
+                except QuotaExceededError:
+                    print_colored("❌ Quota exceeded. Stopping batch. Please run again tomorrow.", COLORS.RED)
+                    quota_exceeded = True
+                    break
+                except Exception as e:
+                    print_colored(f"❌ Unexpected error: {e}", COLORS.RED)
                     failed += 1
-            except QuotaExceededError:
-                print_colored("❌ Quota exceeded. Stopping batch. Please run again tomorrow.", COLORS.RED)
-                quota_exceeded = True
-                break
-            except Exception as e:
-                print_colored(f"❌ Unexpected error: {e}", COLORS.RED)
-                failed += 1
 
-            # Delay to avoid quota burn
-            time.sleep(1)
+                time.sleep(0.5)
+        finally:
+            cur2.close()
+            conn2.close()
 
-        print_colored(f"\n✅ Updated: {success}, ⏭️ Skipped: {skipped}, ❌ Failed: {failed}", COLORS.CYAN)
+        print_colored(
+            f"\n✅ Updated on YouTube: {updated} | "
+            f"⏭️ Already matched (backfilled): {backfilled} | "
+            f"⏭️ Skipped locally: {skipped_local} | "
+            f"❌ Failed/missing: {failed + skipped_empty}",
+            COLORS.CYAN,
+        )
         if quota_exceeded:
-            print_colored(f"[i] {total - (success + failed + skipped)} videos remain. Run again tomorrow.", COLORS.YELLOW)
+            remaining = total - (updated + backfilled + failed)
+            print_colored(f"[i] {remaining} video(s) remain. Run again tomorrow.", COLORS.YELLOW)
 
     def pomodoro_launcher():
         import subprocess
@@ -1454,8 +1499,7 @@ def main():
             ("🔐 Sync YouTube OAuth token to database", sync_oauth_token),
             ("🔄 Refresh YouTube OAuth token (full scopes)", refresh_youtube_token_wrapper),
             ("📦 Batch upload missing mirrors", lambda: batch_upload_missing_mirrors(auto_confirm=True)),
-            ("🔄 Update YouTube titles (new / changed only)", lambda: batch_update_youtube_titles(force=False)),
-            ("🔄 Update YouTube titles (force all)", lambda: batch_update_youtube_titles(force=True)),
+            ("🔄 Update YouTube titles", batch_update_youtube_titles),
         ],
         '8': [
             ("❓ Question Bank", unified_question_menu),

@@ -1432,9 +1432,10 @@ def update_lecture():
                             conn3 = get_connection()
                             cur3 = conn3.cursor()
                             cur3.execute(
-                                "UPDATE youtube_lectures SET youtube_title_updated = 1 "
+                                "UPDATE youtube_lectures "
+                                "SET youtube_title_updated = 1, youtube_synced_title = %s "
                                 "WHERE id = %s",
-                                (updated_rec['id'],)
+                                (new_title, updated_rec['id'])
                             )
                             conn3.commit()
                             cur3.close()
