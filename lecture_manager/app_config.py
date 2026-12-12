@@ -25,6 +25,10 @@ DEFAULT_SETTINGS = [
     ("pomodoro_sound_enabled", True, "Pomodoro", "bool",
      "Play completion sound when a Pomodoro work/break phase finishes"),
 
+    # SIM Manager
+    ("sim_brands", ["NTC", "NCELL", "SMART", "SKY"], "SIM Manager", "json_list",
+     "Allowed SIM telecom brands in SIM Details Manager"),
+
     # 3. Web & Question Bank
     ("web_host", "0.0.0.0", "Web & Question Bank", "str",
      "Host address for the Flask web interface"),

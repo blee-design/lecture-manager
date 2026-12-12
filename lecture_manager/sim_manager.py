@@ -2,7 +2,39 @@ import os
 from .db import get_connection
 from .utils import print_colored, COLORS, color_text
 
-SIM_BRANDS = ['NTC', 'NCELL', 'SMART', 'SKY']
+DEFAULT_SIM_BRANDS = ['NTC', 'NCELL', 'SMART', 'SKY']
+
+
+def get_sim_brands():
+    """Load configured SIM brands from app_config (normalized uppercase)."""
+    from .app_config import get_setting
+    raw = get_setting("sim_brands", DEFAULT_SIM_BRANDS)
+    brands = [str(b).strip().upper() for b in (raw or []) if str(b).strip()]
+    return brands or list(DEFAULT_SIM_BRANDS)
+
+
+def _pick_brand(current=None):
+    """Unified brand picker for add_sim and update_sim (number or name)."""
+    brands = get_sim_brands()
+    print("\n  Brands:")
+    for i, b in enumerate(brands, 1):
+        marker = " (current)" if b == current else ""
+        print(f"    {i}. {b}{marker}")
+
+    prompt = (
+        f"Brand [{current}] (1-{len(brands)} or name, Enter to keep): "
+        if current else f"Brand (1-{len(brands)} or name): "
+    )
+    while True:
+        raw = input(color_text(prompt, COLORS.MAGENTA)).strip()
+        if not raw and current is not None:
+            return current
+        if raw.isdigit() and 1 <= int(raw) <= len(brands):
+            return brands[int(raw) - 1]
+        upper = raw.upper()
+        if upper in brands:
+            return upper
+        print_colored(f"[!] Invalid brand. Choose 1-{len(brands)} or: {', '.join(brands)}", COLORS.RED)
 
 def sim_menu():
     while True:
@@ -41,12 +73,7 @@ def add_sim():
     puk1 = input(color_text("PUK 1 (8 digits): ", COLORS.MAGENTA)).strip() or "00000000"
     puk2 = input(color_text("PUK 2 (8 digits, optional): ", COLORS.MAGENTA)).strip() or "00000000"
 
-    print(f"\nBrands: {', '.join(SIM_BRANDS)}")
-    while True:
-        brand = input(color_text("Brand: ", COLORS.MAGENTA)).strip().upper()
-        if brand in SIM_BRANDS:
-            break
-        print_colored(f"[!] Invalid brand. Choose from: {', '.join(SIM_BRANDS)}", COLORS.RED)
+    brand = _pick_brand()
 
     owner = input(color_text("Owner Name: ", COLORS.MAGENTA)).strip() or "UNKNOWN"
     user = input(color_text("User Name: ", COLORS.MAGENTA)).strip() or "UNKNOWN"
@@ -211,23 +238,20 @@ def update_sim():
         field = field_map[choice]
         current_val = row.get(field)
 
-        # Display current value
-        display_val = current_val if current_val is not None else "(empty)"
-        new_val = input(color_text(f"New {field.replace('_', ' ').title()} [{display_val}]: ", COLORS.MAGENTA)).strip()
-
-        if new_val == '':
-            print_colored("[i] No change made.", COLORS.YELLOW)
-            continue
-
-        # Convert numeric fields to integers to avoid database type errors
-        if field in ('security_code', 'pin_1', 'pin_2', 'puk_1', 'puk_2') and new_val.isdigit():
-            new_val = int(new_val)
-
         if field == 'brand':
-            new_val = new_val.upper()
-            if new_val not in SIM_BRANDS:
-                print_colored(f"[!] Invalid brand. Choose from: {', '.join(SIM_BRANDS)}", COLORS.RED)
+            new_val = _pick_brand(current=current_val)
+        else:
+            # Display current value
+            display_val = current_val if current_val is not None else "(empty)"
+            new_val = input(color_text(f"New {field.replace('_', ' ').title()} [{display_val}]: ", COLORS.MAGENTA)).strip()
+
+            if new_val == '':
+                print_colored("[i] No change made.", COLORS.YELLOW)
                 continue
+
+            # Convert numeric fields to integers to avoid database type errors
+            if field in ('security_code', 'pin_1', 'pin_2', 'puk_1', 'puk_2') and new_val.isdigit():
+                new_val = int(new_val)
 
         if str(current_val) == str(new_val):
             print_colored("[i] Value is identical. No DB change made.", COLORS.BLUE)

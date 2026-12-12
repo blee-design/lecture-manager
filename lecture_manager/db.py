@@ -18,7 +18,7 @@ TABLE_NAME = 'youtube_lectures'
 #  Users never touch this. It runs on startup and skips itself
 #  when the DB is already current.
 # =============================================================
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Populated below, after the migration functions are defined.
 MIGRATIONS = []
@@ -362,7 +362,7 @@ def create_table():
         pin_2 INT(9),
         puk_1 INT(8) UNSIGNED ZEROFILL DEFAULT 00000000,
         puk_2 INT(8) UNSIGNED ZEROFILL DEFAULT 00000000,
-        brand ENUM('SMART','NTC','SKY','NCELL'),
+        brand VARCHAR(50),
         owner VARCHAR(100) NOT NULL DEFAULT 'UNKNOWN',
         user VARCHAR(100) NOT NULL DEFAULT 'UNKNOWN',
         date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1794,8 +1794,18 @@ MIGRATIONS.append((1, "baseline", _baseline_migration_v1))
 MIGRATIONS.append((2, "question_links", _v2_question_links))
 MIGRATIONS.append((3, "marks_breakdown", _v3_marks_breakdown))
 MIGRATIONS.append((4, "topic_column", _v4_topic_column))
+def _v7_sim_brand_varchar(cursor):
+    """v7 — widen sim_details.brand from ENUM to VARCHAR(50) for configurable brands."""
+    cursor.execute("SHOW COLUMNS FROM sim_details LIKE 'brand'")
+    col = cursor.fetchone()
+    if col and str(col[1]).lower().startswith('enum'):
+        cursor.execute("ALTER TABLE sim_details MODIFY COLUMN brand VARCHAR(50) NULL")
+        print_colored("[✓] Widened sim_details.brand from ENUM to VARCHAR(50).", COLORS.GREEN)
+
+
 MIGRATIONS.append((5, "chapter_to_topic", _v5_chapter_to_topic))
 MIGRATIONS.append((6, "youtube_synced_title", _v6_youtube_synced_title))
+MIGRATIONS.append((7, "sim_brand_varchar", _v7_sim_brand_varchar))
 
 def ensure_subjects_populated():
     from .syllabus_config import is_configured
