@@ -24,6 +24,9 @@
             <li class="nav-item"><a class="nav-link" href="{{ url_for('question_list') }}"><i class="bi bi-question-circle"></i> Questions</a></li>
             <li class="nav-item"><a class="nav-link" href="{{ url_for('facebook_entries') }}"><i class="bi bi-facebook"></i> Facebook</a></li>
             <li class="nav-item"><a class="nav-link" href="{{ url_for('tally') }}"><i class="bi bi-list-check"></i> Tally</a></li>
+            {% if not config_web_read_only %}
+              <li class="nav-item"><a class="nav-link" href="{{ url_for('converter_home') }}"><i class="bi bi-arrow-left-right"></i> Converter</a></li>
+            {% endif %}
           </ul>
         </div>
       </div>

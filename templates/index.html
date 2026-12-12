@@ -40,6 +40,10 @@
         <a href="{{ url_for('lectures') }}" class="btn btn-secondary"><i class="bi bi-table"></i> View YouTube Lectures</a>
         <a href="{{ url_for('facebook_entries') }}" class="btn btn-primary"><i class="bi bi-facebook"></i> View Facebook</a>
         <a href="{{ url_for('question_list') }}" class="btn btn-outline-primary"><i class="bi bi-question-circle"></i> Question Bank</a>
+        {% if not config_web_read_only %}
+          <a href="{{ url_for('add_lecture_web') }}" class="btn btn-success"><i class="bi bi-plus-circle"></i> Add Lecture</a>
+          <a href="{{ url_for('converter_home') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left-right"></i> Converter</a>
+        {% endif %}
       </div>
     </div>
   </div>

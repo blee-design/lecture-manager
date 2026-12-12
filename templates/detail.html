@@ -187,6 +187,36 @@
           <i class="bi bi-youtube"></i> Open original on YouTube
         </a>
       {% endif %}
+      {% if not config_web_read_only %}
+        <a href="{{ url_for('edit_lecture_web', id=record.id) }}" class="btn btn-warning">
+          <i class="bi bi-pencil-square"></i> Edit
+        </a>
+        <form method="post" action="{{ url_for('organize_lecture', id=record.id) }}" class="d-inline">
+          <button type="submit" class="btn btn-outline-primary">
+            <i class="bi bi-folder-symlink"></i> Organize File
+          </button>
+        </form>
+        {% if has_local and not has_mirror %}
+          <form method="post" action="{{ url_for('upload_to_youtube_web', id=record.id) }}" class="d-inline">
+            <button type="submit" class="btn btn-outline-danger">
+              <i class="bi bi-cloud-upload"></i> Upload to YouTube
+            </button>
+          </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('trash_lecture', id=record.id) }}" class="d-inline"
+              onsubmit="return confirm('Move this video file to trash?');">
+          <button type="submit" class="btn btn-outline-warning">
+            <i class="bi bi-trash"></i> Trash Video
+          </button>
+        </form>
+        <form method="post" action="{{ url_for('delete_lecture_web', id=record.id) }}" class="d-inline"
+              onsubmit="return confirm('Delete this lecture record from the database?');">
+          <button type="submit" class="btn btn-danger">
+            <i class="bi bi-x-circle"></i> Delete Record
+          </button>
+        </form>
+      {% endif %}
+
       <a href="{{ url_for('lectures') }}" class="btn btn-outline-secondary">
         Back to list
       </a>
@@ -269,12 +299,16 @@
       </div>
     </div>
 
-    <div class="alert alert-info mt-3 mb-0">
+    {% if config_web_read_only %}
+    <div class="alert alert-info mt-3">
       <i class="bi bi-terminal-fill"></i>
       <strong>To modify this record</strong>, run <code>lecture-manager</code>
       → <em>Lecture Management → Update a lecture</em> with
       <code>{{ record.video_id }}</code>.
+      <br>
+      <small class="text-muted">DB ID: <code>{{ record.id }}</code></small>
     </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

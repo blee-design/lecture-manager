@@ -1257,6 +1257,65 @@ def question_detail(id):
                            syllabus_info=info,
                            lectures=lectures)
 
+@app.route('/question/edit/<int:id>', methods=['GET', 'POST'])
+@readonly_guard
+def edit_question_web(id):
+    q = get_question_by_id(id)
+    if not q:
+        flash('Question not found', 'danger')
+        return redirect(url_for('question_list'))
+
+    if request.method == 'POST':
+        fields = [
+            'question_date', 'institution', 'level', 'alias',
+            'paper', 'syllabus_code', 'subject', 'chapter', 'group',
+            'question_number', 'marks_breakdown', 'exam_type', 'source',
+            'nepali_transcription', 'english_transcription',
+            'notes', 'general_feedback', 'grader_info',
+        ]
+        updates = {}
+        for f in fields:
+            val = request.form.get(f, '').strip()
+            old_val = '' if q.get(f) is None else str(q.get(f)).strip()
+            if val != old_val:
+                updates[f] = val or None
+
+        marks_raw = request.form.get('marks', '').strip()
+        old_marks = '' if q.get('marks') is None else str(q.get('marks')).strip()
+        if marks_raw != old_marks:
+            try:
+                updates['marks'] = float(marks_raw) if marks_raw else None
+            except ValueError:
+                flash('Marks must be a valid number.', 'danger')
+                return render_template('question_edit.html', question=q, papers=SC.get_papers())
+
+        if not updates:
+            flash('No changes made.', 'info')
+            return redirect(url_for('question_detail', id=id))
+
+        try:
+            update_question(id, **updates)
+            flash('Question updated successfully!', 'success')
+            return redirect(url_for('question_detail', id=id))
+        except Exception as e:
+            flash(f'Error updating question: {e}', 'danger')
+
+    return render_template('question_edit.html', question=q, papers=SC.get_papers())
+
+@app.route('/question/delete/<int:id>', methods=['POST'])
+@readonly_guard
+def delete_question_web(id):
+    q = get_question_by_id(id)
+    if not q:
+        flash('Question not found', 'danger')
+        return redirect(url_for('question_list'))
+    try:
+        delete_question(id)
+        flash('Question deleted successfully.', 'success')
+    except Exception as e:
+        flash(f'Error deleting question: {e}', 'danger')
+    return redirect(url_for('question_list'))
+
 @app.route('/question/paper')
 def question_paper():
     date = request.args.get('date', '')

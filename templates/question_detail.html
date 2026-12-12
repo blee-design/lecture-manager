@@ -349,11 +349,25 @@
         {% endif %}
 
       </div>
-      <div class="card-footer d-flex justify-content-between align-items-center">
+      <div class="card-footer d-flex justify-content-between align-items-center flex-wrap gap-2">
+        {% if config_web_read_only %}
         <small class="text-muted">
           <i class="bi bi-terminal-fill"></i>
           To modify: <code>lecture-manager</code> → <em>Question Bank → Update a question</em> with ID <code>{{ question.id }}</code>
         </small>
+        {% else %}
+        <div class="d-flex gap-2">
+          <a href="{{ url_for('edit_question_web', id=question.id) }}" class="btn btn-warning">
+            <i class="bi bi-pencil-square"></i> Edit Question
+          </a>
+          <form method="post" action="{{ url_for('delete_question_web', id=question.id) }}" class="d-inline"
+                onsubmit="return confirm('Delete question #{{ question.id }} from the Question Bank?');">
+            <button type="submit" class="btn btn-danger">
+              <i class="bi bi-trash"></i> Delete
+            </button>
+          </form>
+        </div>
+        {% endif %}
         <div>
         {% if back_url %}
           <a href="{{ back_url }}" class="btn btn-secondary"><i class="bi bi-arrow-left"></i> Back</a>

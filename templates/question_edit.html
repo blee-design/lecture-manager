@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-9">
+    <div class="card shadow border-0">
+      <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center">
+        <h4 class="mb-0"><i class="bi bi-pencil-square"></i> Edit Question #{{ question.id }}</h4>
+        <a href="{{ url_for('question_detail', id=question.id) }}" class="btn btn-sm btn-outline-dark">Cancel</a>
+      </div>
+      <div class="card-body">
+        <form method="post">
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Institution</label>
+              <input type="text" name="institution" value="{{ question.institution or '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">Level</label>
+              <input type="text" name="level" value="{{ question.level or '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-bold">Alias</label>
+              <input type="text" name="alias" value="{{ question.alias or '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-bold">Date</label>
+              <input type="text" name="question_date" value="{{ question.question_date or '' }}" class="form-control form-control-sm">
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Paper</label>
+              <select name="paper" class="form-select form-select-sm">
+                <option value="">-- None --</option>
+                {% for p in papers %}
+                  <option value="{{ p.paper_key }}" {% if question.paper == p.paper_key %}selected{% endif %}>
+                    {{ p.display_name }} ({{ p.paper_key }})
+                  </option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">Syllabus Code</label>
+              <input type="text" name="syllabus_code" value="{{ question.syllabus_code or '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-bold">Subject</label>
+              <input type="text" name="subject" value="{{ question.subject or '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-bold">Chapter</label>
+              <input type="text" name="chapter" value="{{ question.chapter or '' }}" class="form-control form-control-sm">
+            </div>
+
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">Group</label>
+              <input type="text" name="group" value="{{ question.group or '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">Q. No.</label>
+              <input type="text" name="question_number" value="{{ question.question_number or '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">Marks</label>
+              <input type="text" name="marks" value="{{ question.marks if question.marks is not none else '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">Breakdown</label>
+              <input type="text" name="marks_breakdown" value="{{ question.marks_breakdown or '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">Exam Type</label>
+              <select name="exam_type" class="form-select form-select-sm">
+                {% for et in ['open', 'internal', 'promotional'] %}
+                  <option value="{{ et }}" {% if (question.exam_type or 'open')|lower == et %}selected{% endif %}>{{ et|capitalize }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-bold">Source</label>
+              <input type="text" name="source" value="{{ question.source or '' }}" class="form-control form-control-sm">
+            </div>
+
+            <div class="col-12">
+              <label class="form-label small fw-bold">Nepali Transcription</label>
+              <textarea name="nepali_transcription" rows="3" class="form-control form-control-sm">{{ question.nepali_transcription or '' }}</textarea>
+            </div>
+            <div class="col-12">
+              <label class="form-label small fw-bold">English Transcription</label>
+              <textarea name="english_transcription" rows="3" class="form-control form-control-sm">{{ question.english_transcription or '' }}</textarea>
+            </div>
+            <div class="col-12">
+              <label class="form-label small fw-bold">General Feedback / Answer</label>
+              <textarea name="general_feedback" rows="3" class="form-control form-control-sm">{{ question.general_feedback or '' }}</textarea>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">Grader Info</label>
+              <textarea name="grader_info" rows="2" class="form-control form-control-sm">{{ question.grader_info or '' }}</textarea>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">Notes</label>
+              <textarea name="notes" rows="2" class="form-control form-control-sm">{{ question.notes or '' }}</textarea>
+            </div>
+          </div>
+
+          <div class="mt-4 d-flex justify-content-end gap-2">
+            <a href="{{ url_for('question_detail', id=question.id) }}" class="btn btn-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Save Changes</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
