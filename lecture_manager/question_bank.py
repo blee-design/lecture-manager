@@ -2463,23 +2463,41 @@ def _display_paper(questions, show_answers=False, context_paper=None):
 # ============================================================
 #  Cross-syllabus link management (CLI)
 # ============================================================
-def _pick_syllabus_paper_subject_chapter():
+def _pick_syllabus_paper_subject_chapter(exclude_syllabus_ids=None):
     """Cascade: syllabus → paper → subject → chapter.
     Returns (paper_key, syllabus_code, subj, chap) or None."""
     from . import syllabus_config as SC
 
-    syllabi = SC.get_syllabi(active_only=True)
-    if not syllabi:
+    all_syllabi = SC.get_syllabi(active_only=True)
+    if not all_syllabi:
         print_colored("[!] No syllabi configured.", COLORS.RED)
         return None
 
+    excl = set(exclude_syllabus_ids or ())
+    syllabi = [s for s in all_syllabi if s['id'] not in excl]
+    hidden_count = len(all_syllabi) - len(syllabi)
+
+    if not syllabi:
+        print_colored("[✓] All configured syllabi are already linked to this question.", COLORS.GREEN)
+        return None
+
+    all_papers = SC.get_papers(active_only=True) or []
+    paper_counts = {}
+    for p in all_papers:
+        sid = p.get('syllabus_id')
+        paper_counts[sid] = paper_counts.get(sid, 0) + 1
+
     print()
-    print_colored("  Pick a destination slot:", COLORS.CYAN, bold=True)
-    print("  Syllabi:")
+    print_colored("  " + _title_rule("🔗 LINK SYLLABUS · STEP 1/4: SYLLABUS"), COLORS.CYAN)
+    if hidden_count:
+        print_colored(f"  (i) {hidden_count} already-linked syllabus(es) hidden", COLORS.YELLOW)
+    print("  " + "─" * (_QB_WIDTH - 6))
     for i, s in enumerate(syllabi, 1):
-        lvl = f"  (Level {s['level']})" if s.get('level') else ""
-        print(f"    {i:2}. {s['display_name']}{lvl}")
-    print("     0. Cancel")
+        lvl = color_text(f"[L{s['level']}]", COLORS.YELLOW) if s.get('level') else "    "
+        pcnt = paper_counts.get(s['id'], 0)
+        p_info = color_text(f"({pcnt} paper{'s' if pcnt != 1 else ''})", COLORS.BLUE)
+        print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {lvl} {s['display_name']}  {p_info}")
+    print(f"     {color_text('0.', COLORS.RED)} Cancel")
     c = input(color_text("  Choose syllabus: ", COLORS.MAGENTA)).strip()
     if not c.isdigit() or int(c) == 0 or int(c) > len(syllabi):
         return None
@@ -2489,10 +2507,13 @@ def _pick_syllabus_paper_subject_chapter():
     if not papers:
         print_colored("[!] No papers in that syllabus.", COLORS.YELLOW)
         return None
-    print("  Papers:")
+    print()
+    print_colored("  " + _title_rule("📄 LINK SYLLABUS · STEP 2/4: PAPER"), COLORS.CYAN)
+    print_colored(f"  📍 {syllabus['display_name']}", COLORS.GREEN)
+    print("  " + "─" * (_QB_WIDTH - 6))
     for i, p in enumerate(papers, 1):
-        print(f"    {i:2}. {p['display_name']}  [{p['paper_key']}]")
-    print("     0. Cancel")
+        print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {p['display_name']}  {color_text('[' + p['paper_key'] + ']', COLORS.BLUE)}")
+    print(f"     {color_text('0.', COLORS.RED)} Cancel")
     c = input(color_text("  Choose paper: ", COLORS.MAGENTA)).strip()
     if not c.isdigit() or int(c) == 0 or int(c) > len(papers):
         return None
@@ -2502,11 +2523,15 @@ def _pick_syllabus_paper_subject_chapter():
     if not subjects:
         print_colored("[!] No subjects in that paper.", COLORS.YELLOW)
         return None
-    print("  Subjects:")
+    print()
+    print_colored("  " + _title_rule("📚 LINK SYLLABUS · STEP 3/4: SUBJECT"), COLORS.CYAN)
+    print_colored(f"  📍 {syllabus['display_name']}  ›  {paper['display_name']}", COLORS.GREEN)
+    print("  " + "─" * (_QB_WIDTH - 6))
     for i, s in enumerate(subjects, 1):
         code = str(s.get('chapter') or '').zfill(2)
-        print(f"    {i:2}. {code} — {s['name']}")
-    print("     0. Cancel")
+        grp = f"  {color_text('[' + s['group'] + ']', COLORS.YELLOW)}" if s.get('group') else ""
+        print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {color_text(code, COLORS.CYAN, bold=True)} — {s['name']}{grp}")
+    print(f"     {color_text('0.', COLORS.RED)} Cancel")
     c = input(color_text("  Choose subject: ", COLORS.MAGENTA)).strip()
     if not c.isdigit() or int(c) == 0 or int(c) > len(subjects):
         return None
@@ -2517,11 +2542,14 @@ def _pick_syllabus_paper_subject_chapter():
     if not chapters:
         print_colored("[!] No chapters in that subject.", COLORS.YELLOW)
         return None
-    print("  Chapters:")
+    print()
+    print_colored("  " + _title_rule("📖 LINK SYLLABUS · STEP 4/4: CHAPTER"), COLORS.CYAN)
+    print_colored(f"  📍 {syllabus['display_name']}  ›  {paper['display_name']}  ›  {subj_code} {subject['name']}", COLORS.GREEN)
+    print("  " + "─" * (_QB_WIDTH - 6))
     for i, ch in enumerate(chapters, 1):
         code = str(ch.get('chapter_code') or '').zfill(2)
-        print(f"    {i:2}. {code} — {ch['name']}")
-    print("     0. Cancel")
+        print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {color_text(code, COLORS.GREEN, bold=True)} — {ch['name']}")
+    print(f"     {color_text('0.', COLORS.RED)} Cancel")
     c = input(color_text("  Choose chapter: ", COLORS.MAGENTA)).strip()
     if not c.isdigit() or int(c) == 0 or int(c) > len(chapters):
         return None
@@ -2532,7 +2560,16 @@ def _pick_syllabus_paper_subject_chapter():
 
 
 def _add_question_link_interactive(q):
-    picked = _pick_syllabus_paper_subject_chapter()
+    from . import syllabus_config as SC
+    linked_papers = {l.get('paper_key') for l in get_question_links(q['id']) if l.get('paper_key')}
+    if q.get('paper'):
+        linked_papers.add(q['paper'])
+    exclude_sids = {
+        p['syllabus_id']
+        for p in (SC.get_papers(active_only=False) or [])
+        if p.get('paper_key') in linked_papers and p.get('syllabus_id')
+    }
+    picked = _pick_syllabus_paper_subject_chapter(exclude_syllabus_ids=exclude_sids)
     if not picked:
         print_colored("Cancelled.", COLORS.YELLOW)
         return
@@ -2682,7 +2719,7 @@ def _swap_primary_link_interactive(q):
         conn.close()
 
 
-def manage_question_links_interactive(qid):
+def manage_question_links_interactive(qid, return_label="return to question edit"):
     """Submenu for viewing/adding/removing cross-syllabus links."""
     while True:
         q = get_question_by_id(qid)
@@ -2729,7 +2766,7 @@ def manage_question_links_interactive(qid):
             print("    d   delete a link")
         if len(links) > 1:
             print("    m   make a link primary (swap)")
-        print("    q   return to question edit")
+        print(f"    q   {return_label}")
 
         choice = input(color_text("  > ", COLORS.MAGENTA)).strip().lower()
 
@@ -4203,96 +4240,6 @@ def add_question_interactive():
     gf = None if gf_raw in ('__SKIP__', '') else gf_raw
     penalty = _prompt_number("Penalty (default 0): ", default=0.0, kind='float')
 
-    # ========== 3. Moodle Question-Type Specific Fields ==========
-    options = None
-    pairs = None
-    hints = None
-    fraction_correct = 100
-    fraction_wrong = -20
-    shuffle_answers = True
-    show_num_correct = False
-    correct_feedback = None
-    partially_correct_feedback = None
-    incorrect_feedback = None
-    feedback_true = None
-    feedback_false = None
-    response_lines = 15
-    attachments = 0
-    filetypes = '.doc,.docx,.pdf,.png,.jpg,.jpeg'
-    maxbytes = 2097152
-    grader_info = None
-
-    q_type_norm = (exam_type if False else locals().get('q_type') or locals().get('question_type') or 'essay')
-    if 'q_type' not in locals() and 'question_type' not in locals():
-        # Detect chosen question type from earlier menu choice if stored in a local variable
-        for _vname, _vval in list(locals().items()):
-            if _vname in ('essay', 'multichoice', 'truefalse', 'matching') and _vval is True:
-                q_type_norm = _vname
-                break
-
-    if q_type_norm == 'multichoice':
-        print_colored("\n  ── Multichoice (Moodle) settings ──", COLORS.CYAN)
-        opts_list = []
-        idx_opt = 1
-        while True:
-            opt_txt = _prompt_field(f"Option {idx_opt} text (Enter to finish): ")
-            if not opt_txt:
-                break
-            frac_val = _prompt_number(
-                f"Option {idx_opt} grade % (e.g. 100 for correct, -20 or 0 for wrong, Enter for 0): ",
-                default=0.0,
-                kind='float',
-            )
-            fb_opt = _prompt_field(f"Option {idx_opt} feedback (Enter to skip): ") or None
-            opts_list.append({
-                'text': opt_txt,
-                'fraction': frac_val,
-                'feedback': fb_opt,
-            })
-            idx_opt += 1
-        if opts_list:
-            options = opts_list
-        shuffle_raw = (_prompt_field("Shuffle answers? (y/n, default y): ") or "").strip().lower()
-        shuffle_answers = False if shuffle_raw in ('n', 'no', '0', 'false') else True
-        show_num_raw = (_prompt_field("Show number of correct answers? (y/n, default n): ") or "").strip().lower()
-        show_num_correct = True if show_num_raw in ('y', 'yes', '1', 'true') else False
-        fraction_correct = _prompt_number("Default correct fraction % (default 100): ", default=100.0, kind='float')
-        fraction_wrong = _prompt_number("Default wrong fraction % (default -20): ", default=-20.0, kind='float')
-        correct_feedback = _prompt_field("Combined feedback for correct response (Enter to skip): ") or None
-        partially_correct_feedback = _prompt_field("Combined feedback for partially correct response (Enter to skip): ") or None
-        incorrect_feedback = _prompt_field("Combined feedback for incorrect response (Enter to skip): ") or None
-
-    elif q_type_norm == 'truefalse':
-        print_colored("\n  ── True/False (Moodle) settings ──", COLORS.CYAN)
-        feedback_true = _prompt_field("Feedback for True (Enter to skip): ") or None
-        feedback_false = _prompt_field("Feedback for False (Enter to skip): ") or None
-
-    elif q_type_norm == 'matching':
-        print_colored("\n  ── Matching (Moodle) settings ──", COLORS.CYAN)
-        pairs_list = []
-        idx_pair = 1
-        while True:
-            q_part = _prompt_field(f"Sub-question / stem {idx_pair} (Enter to finish): ")
-            if not q_part:
-                break
-            a_part = _prompt_field(f"Matching answer {idx_pair}: ")
-            pairs_list.append({'question': q_part, 'answer': a_part or ''})
-            idx_pair += 1
-        if pairs_list:
-            pairs = pairs_list
-        shuffle_raw = (_prompt_field("Shuffle matching choices? (y/n, default y): ") or "").strip().lower()
-        shuffle_answers = False if shuffle_raw in ('n', 'no', '0', 'false') else True
-
-    else:
-        print_colored("\n  ── Essay (Moodle) settings ──", COLORS.CYAN)
-        response_lines = int(_prompt_number("Response lines (default 15): ", default=15, kind='int'))
-        attachments = int(_prompt_number("Attachments allowed (default 0): ", default=0, kind='int'))
-        ft_in = _prompt_field(f"Accepted file types [{filetypes}]: ")
-        if ft_in:
-            filetypes = ft_in
-        gi_raw = _prompt_multiline("grader_info", "")
-        grader_info = None if gi_raw in ('__SKIP__', '') else gi_raw
-
     # ========== 3. Type-specific fields ==========
     options = pairs = hints = None
     feedback_true = feedback_false = None
@@ -4330,14 +4277,26 @@ def add_question_interactive():
         if correct_count != 1:
             print_colored(f"[!] Exactly 1 correct option required (you marked {correct_count}).", COLORS.RED); return
 
+        def _fb_prompt(label, default_txt):
+            raw = input(color_text(f"{label} [Enter for default, '-' for none]: ", COLORS.MAGENTA)).strip()
+            if raw == '-':
+                return None
+            return raw or default_txt
+
         print_colored("\n  ── MCQ scoring & feedback ──", COLORS.CYAN)
         fraction_correct = _prompt_number("Correct fraction % (default 100): ", default=100.0, kind='float')
         fraction_wrong   = _prompt_number("Wrong fraction % (default -20): ",  default=-20.0, kind='float')
-        correct_feedback            = input(color_text("Correct answer feedback (optional): ", COLORS.MAGENTA)).strip() or None
-        partially_correct_feedback  = input(color_text("Partially correct feedback (optional): ", COLORS.MAGENTA)).strip() or None
-        incorrect_feedback          = input(color_text("Incorrect answer feedback (optional): ", COLORS.MAGENTA)).strip() or None
+        correct_feedback           = _fb_prompt("Correct answer feedback", "✅ Correct! Great job.")
+        partially_correct_feedback = _fb_prompt("Partially correct feedback", "🟡 Partially correct — review the key points and try again.")
+        incorrect_feedback         = _fb_prompt("Incorrect answer feedback", "❌ Incorrect. Review the explanation below and keep practicing!")
 
     elif q_type == 'truefalse':
+        def _fb_prompt(label, default_txt):
+            raw = input(color_text(f"{label} [Enter for default, '-' for none]: ", COLORS.MAGENTA)).strip()
+            if raw == '-':
+                return None
+            return raw or default_txt
+
         print_colored("\n  ── True / False ──", COLORS.CYAN)
         c = input(color_text("Correct answer (t/f, default t): ", COLORS.MAGENTA)).strip().lower()
         is_true = (c != 'f')
@@ -4347,10 +4306,26 @@ def add_question_interactive():
         ]
         fraction_correct = _prompt_number("Correct fraction % (default 100): ", default=100.0, kind='float')
         fraction_wrong   = _prompt_number("Wrong fraction % (default -20): ",  default=-20.0, kind='float')
-        feedback_true  = input(color_text("Feedback if True (optional): ",  COLORS.MAGENTA)).strip() or None
-        feedback_false = input(color_text("Feedback if False (optional): ", COLORS.MAGENTA)).strip() or None
+        def_true = (
+            "✅ Correct! Well done — this statement is true."
+            if is_true else
+            "❌ Not quite. This statement is false — review the explanation below."
+        )
+        def_false = (
+            "❌ Not quite. This statement is actually true — review the explanation below."
+            if is_true else
+            "✅ Correct! Well done — this statement is indeed false."
+        )
+        feedback_true  = _fb_prompt("Feedback if True", def_true)
+        feedback_false = _fb_prompt("Feedback if False", def_false)
 
     elif q_type == 'matching':
+        def _fb_prompt(label, default_txt):
+            raw = input(color_text(f"{label} [Enter for default, '-' for none]: ", COLORS.MAGENTA)).strip()
+            if raw == '-':
+                return None
+            return raw or default_txt
+
         print_colored("\n  ── Matching pairs ──", COLORS.CYAN)
         pairs = _prompt_matching_pairs()
         if not pairs or len(pairs) < 2:
@@ -4361,9 +4336,9 @@ def add_question_interactive():
         show_num_correct = _prompt_yes_no("Show number correct? (y/n, default n): ", default=False)
 
         print_colored("\n  ── Matching feedback ──", COLORS.CYAN)
-        correct_feedback            = input(color_text("Correct feedback (optional): ", COLORS.MAGENTA)).strip() or None
-        partially_correct_feedback  = input(color_text("Partially correct feedback (optional): ", COLORS.MAGENTA)).strip() or None
-        incorrect_feedback          = input(color_text("Incorrect feedback (optional): ", COLORS.MAGENTA)).strip() or None
+        correct_feedback           = _fb_prompt("Correct feedback", "✅ Correct! All pairs matched accurately.")
+        partially_correct_feedback = _fb_prompt("Partially correct feedback", "🟡 Partially correct — some pairs need another look.")
+        incorrect_feedback         = _fb_prompt("Incorrect feedback", "❌ Incorrect. Review the explanation below and try matching again!")
 
         print_colored("\n  ── Hints (optional) ──", COLORS.CYAN)
         print("  Add hints one at a time. Press Enter on empty line to finish.")
@@ -4406,6 +4381,10 @@ def add_question_interactive():
     )
     if qid:
         print_colored(f"[✓] Question processed with ID: {qid}", COLORS.GREEN)
+        if _prompt_yes_no("Add cross-syllabus link(s) to other papers/chapters? (y/n, default n): ", default=False):
+            manage_question_links_interactive(int(qid), return_label="done")
+            total_links = len(get_question_links(int(qid)))
+            print_colored(f"[✓] Question Q{qid} saved with {total_links} syllabus link(s).", COLORS.GREEN)
 
 def _prompt_mcq_options():
     print("\n  Enter options one per line. Mark the correct one with '*' at the end.")
