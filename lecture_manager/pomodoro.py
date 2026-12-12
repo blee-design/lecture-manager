@@ -36,17 +36,39 @@ def get_session_types():
 SESSION_TYPES = get_session_types()
 
 def load_quotes():
-    """Load quotes from quotes.txt. Return empty list if file not found or empty."""
+    """Load unique quotes from quotes.txt. Return empty list if file not found or empty."""
     quotes_file = os.path.join(os.path.dirname(__file__), '..', 'quotes.txt')
     try:
         with open(quotes_file, 'r', encoding='utf-8') as f:
-            lines = [line.strip() for line in f if line.strip()]
-            return lines
+            seen = set()
+            unique = []
+            for line in f:
+                q = line.strip()
+                if q and q.lower() not in seen:
+                    seen.add(q.lower())
+                    unique.append(q)
+            return unique
     except FileNotFoundError:
         print("[WARN] quotes.txt not found. No quotes available.")
         return []
 
 QUOTES = load_quotes()
+_QUOTE_DECK = []
+_LAST_QUOTE = None
+
+
+def get_next_quote():
+    """Return the next quote from a shuffled deck so none repeat until all are seen."""
+    global _QUOTE_DECK, _LAST_QUOTE
+    if not QUOTES:
+        return "Great work!"
+    if not _QUOTE_DECK:
+        _QUOTE_DECK = list(QUOTES)
+        random.shuffle(_QUOTE_DECK)
+        if len(_QUOTE_DECK) > 1 and _QUOTE_DECK[-1] == _LAST_QUOTE:
+            _QUOTE_DECK[0], _QUOTE_DECK[-1] = _QUOTE_DECK[-1], _QUOTE_DECK[0]
+    _LAST_QUOTE = _QUOTE_DECK.pop()
+    return _LAST_QUOTE
 
 
 def _strip_number_prefix(name):
@@ -2709,7 +2731,7 @@ class PomodoroApp:
                  bg="#1a1d28", fg="#8b92a5").pack(pady=(5, 15))
 
         # --- Quote Box ---
-        quote = random.choice(QUOTES) if QUOTES else "Great work!"
+        quote = get_next_quote()
         quote_frame = tk.Frame(main_frame, bg="#232734", padx=15, pady=15)
         quote_frame.pack(fill=tk.X, padx=40)
 
