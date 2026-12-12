@@ -1247,21 +1247,28 @@ def main():
         conn = get_connection()
         cursor = conn.cursor(dictionary=True)
 
-        # If force=True, include all videos with youtube_upload_id; else only those not yet updated
+        cursor.execute("""
+            SELECT id, youtube_upload_id, subject, lecturer, nepali_date, time,
+                   youtube_title_updated, youtube_synced_title
+            FROM youtube_lectures
+            WHERE youtube_upload_id IS NOT NULL
+        """)
+        all_rows = cursor.fetchall()
         if force:
-            cursor.execute("""
-                SELECT id, youtube_upload_id, subject, lecturer, nepali_date, time
-                FROM youtube_lectures
-                WHERE youtube_upload_id IS NOT NULL
-            """)
+            rows = all_rows
         else:
-            cursor.execute("""
-                SELECT id, youtube_upload_id, subject, lecturer, nepali_date, time
-                FROM youtube_lectures
-                WHERE youtube_upload_id IS NOT NULL
-                AND (youtube_title_updated IS NULL OR youtube_title_updated = 0)
-            """)
-        rows = cursor.fetchall()
+            from .utils import build_youtube_title
+            rows = []
+            for r in all_rows:
+                built = (build_youtube_title(r) or '')[:100]
+                if not built:
+                    continue
+                synced = r.get('youtube_synced_title')
+                if synced is not None:
+                    if synced != built:
+                        rows.append(r)
+                elif not r.get('youtube_title_updated'):
+                    rows.append(r)
         cursor.close()
         conn.close()
 
@@ -1297,7 +1304,10 @@ def main():
                 if ok:
                     conn2 = get_connection()
                     cur2 = conn2.cursor()
-                    cur2.execute("UPDATE youtube_lectures SET youtube_title_updated = 1 WHERE id = %s", (rec['id'],))
+                    cur2.execute(
+                        "UPDATE youtube_lectures SET youtube_title_updated = 1, youtube_synced_title = %s WHERE id = %s",
+                        (new_title, rec['id'])
+                    )
                     conn2.commit()
                     cur2.close()
                     conn2.close()
@@ -1444,6 +1454,7 @@ def main():
             ("🔐 Sync YouTube OAuth token to database", sync_oauth_token),
             ("🔄 Refresh YouTube OAuth token (full scopes)", refresh_youtube_token_wrapper),
             ("📦 Batch upload missing mirrors", lambda: batch_upload_missing_mirrors(auto_confirm=True)),
+            ("🔄 Update YouTube titles (new / changed only)", lambda: batch_update_youtube_titles(force=False)),
             ("🔄 Update YouTube titles (force all)", lambda: batch_update_youtube_titles(force=True)),
         ],
         '8': [

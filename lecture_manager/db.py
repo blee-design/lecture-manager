@@ -18,7 +18,7 @@ TABLE_NAME = 'youtube_lectures'
 #  Users never touch this. It runs on startup and skips itself
 #  when the DB is already current.
 # =============================================================
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Populated below, after the migration functions are defined.
 MIGRATIONS = []
@@ -713,6 +713,12 @@ def _baseline_migration_v1(cursor):
     if not cursor.fetchone():
         cursor.execute("ALTER TABLE youtube_lectures ADD COLUMN youtube_title_updated BOOLEAN DEFAULT FALSE")
         print_colored("[✓] Added 'youtube_title_updated' column.", COLORS.GREEN)
+
+    # ---- Add youtube_synced_title column ----
+    cursor.execute("SHOW COLUMNS FROM youtube_lectures LIKE 'youtube_synced_title'")
+    if not cursor.fetchone():
+        cursor.execute("ALTER TABLE youtube_lectures ADD COLUMN youtube_synced_title VARCHAR(100) NULL")
+        print_colored("[✓] Added 'youtube_synced_title' column.", COLORS.GREEN)
 
     # ---- NEW: OAuth credentials table ----
     cursor.execute("SHOW TABLES LIKE 'oauth_credentials'")
@@ -1772,6 +1778,16 @@ def _v5_chapter_to_topic(cursor):
         )
 
 
+def _v6_youtube_synced_title(cursor):
+    """v6 — track the last title synced to YouTube to avoid redundant API updates."""
+    cursor.execute("SHOW COLUMNS FROM youtube_lectures LIKE 'youtube_synced_title'")
+    if not cursor.fetchone():
+        cursor.execute(
+            "ALTER TABLE youtube_lectures ADD COLUMN youtube_synced_title VARCHAR(100) NULL"
+        )
+        print_colored("[✓] Added 'youtube_synced_title' column.", COLORS.GREEN)
+
+
 # Register the migrations AFTER all functions are defined.
 # Order must be ascending by version number.
 MIGRATIONS.append((1, "baseline", _baseline_migration_v1))
@@ -1779,6 +1795,7 @@ MIGRATIONS.append((2, "question_links", _v2_question_links))
 MIGRATIONS.append((3, "marks_breakdown", _v3_marks_breakdown))
 MIGRATIONS.append((4, "topic_column", _v4_topic_column))
 MIGRATIONS.append((5, "chapter_to_topic", _v5_chapter_to_topic))
+MIGRATIONS.append((6, "youtube_synced_title", _v6_youtube_synced_title))
 
 def ensure_subjects_populated():
     from .syllabus_config import is_configured
