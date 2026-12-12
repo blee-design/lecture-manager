@@ -2464,7 +2464,7 @@ def _display_paper(questions, show_answers=False, context_paper=None):
 #  Cross-syllabus link management (CLI)
 # ============================================================
 def _pick_syllabus_paper_subject_chapter(exclude_slots=None):
-    """Cascade: syllabus → paper → subject → chapter.
+    """Cascade: syllabus → paper → subject → chapter (with 'b' to go back 1 step).
     Bottom-up exhaustion:
       - Already-linked chapters (paper_key, subj_code, chap_code) are hidden.
       - Subjects with 0 remaining chapters are hidden.
@@ -2483,12 +2483,10 @@ def _pick_syllabus_paper_subject_chapter(exclude_slots=None):
     all_subjects = SC.get_subjects(active_only=True) or []
     all_chapters = SC.get_chapters(active_only=True) or []
 
-    # Group chapters by subject_id
     chapters_by_subj = {}
     for ch in all_chapters:
         chapters_by_subj.setdefault(ch['subject_id'], []).append(ch)
 
-    # Group subjects by paper_key and filter out subjects with 0 available chapters
     avail_chapters_by_subj = {}
     avail_subjects_by_paper = {}
     total_subjects_by_paper = {}
@@ -2505,7 +2503,6 @@ def _pick_syllabus_paper_subject_chapter(exclude_slots=None):
             avail_chapters_by_subj[s['id']] = rem_chaps
             avail_subjects_by_paper.setdefault(pk, []).append(s)
 
-    # Group papers by syllabus_id and filter out papers with 0 available subjects
     avail_papers_by_syl = {}
     total_papers_by_syl = {}
     paper_to_syl = {}
@@ -2517,14 +2514,12 @@ def _pick_syllabus_paper_subject_chapter(exclude_slots=None):
         if avail_subjects_by_paper.get(pk):
             avail_papers_by_syl.setdefault(sid, []).append(p)
 
-    # Filter out syllabi with 0 available papers
     syllabi = [s for s in all_syllabi if avail_papers_by_syl.get(s['id'])]
     hidden_syl = len(all_syllabi) - len(syllabi)
     if not syllabi:
         print_colored("[✓] All available chapters across all syllabi are already linked to this question.", COLORS.GREEN)
         return None
 
-    # Link counts for [N linked] badges
     syl_link_counts = {}
     paper_link_counts = {}
     subj_link_counts = {}
@@ -2535,82 +2530,111 @@ def _pick_syllabus_paper_subject_chapter(exclude_slots=None):
         if sid is not None:
             syl_link_counts[sid] = syl_link_counts.get(sid, 0) + 1
 
-    print()
-    print_colored("  " + _title_rule("🔗 LINK SYLLABUS · STEP 1/4: SYLLABUS"), COLORS.CYAN)
-    if hidden_syl:
-        print_colored(f"  (i) {hidden_syl} fully-linked syllabus(es) hidden", COLORS.YELLOW)
-    print("  " + "─" * (_QB_WIDTH - 6))
-    for i, s in enumerate(syllabi, 1):
-        lvl = color_text(f"[L{s['level']}]", COLORS.YELLOW) if s.get('level') else "    "
-        pcnt = len(avail_papers_by_syl.get(s['id'], []))
-        p_info = color_text(f"({pcnt} paper{'s' if pcnt != 1 else ''})", COLORS.BLUE)
-        lcnt = syl_link_counts.get(s['id'], 0)
-        l_badge = f"  {color_text(f'[{lcnt} linked]', COLORS.GREEN)}" if lcnt else ""
-        print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {lvl} {s['display_name']}  {p_info}{l_badge}")
-    print(f"     {color_text('0.', COLORS.RED)} Cancel")
-    c = input(color_text("  Choose syllabus: ", COLORS.MAGENTA)).strip()
-    if not c.isdigit() or int(c) == 0 or int(c) > len(syllabi):
-        return None
-    syllabus = syllabi[int(c) - 1]
+    step = 1
+    syllabus = paper = subject = None
+    subj_code = ""
 
-    papers = avail_papers_by_syl.get(syllabus['id'], [])
-    hidden_p = total_papers_by_syl.get(syllabus['id'], 0) - len(papers)
-    print()
-    print_colored("  " + _title_rule("📄 LINK SYLLABUS · STEP 2/4: PAPER"), COLORS.CYAN)
-    print_colored(f"  📍 {syllabus['display_name']}", COLORS.GREEN)
-    if hidden_p > 0:
-        print_colored(f"  (i) {hidden_p} fully-linked paper(s) hidden", COLORS.YELLOW)
-    print("  " + "─" * (_QB_WIDTH - 6))
-    for i, p in enumerate(papers, 1):
-        lcnt = paper_link_counts.get(p['paper_key'], 0)
-        l_badge = f"  {color_text(f'[{lcnt} linked]', COLORS.GREEN)}" if lcnt else ""
-        print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {p['display_name']}  {color_text('[' + p['paper_key'] + ']', COLORS.BLUE)}{l_badge}")
-    print(f"     {color_text('0.', COLORS.RED)} Cancel")
-    c = input(color_text("  Choose paper: ", COLORS.MAGENTA)).strip()
-    if not c.isdigit() or int(c) == 0 or int(c) > len(papers):
-        return None
-    paper = papers[int(c) - 1]
+    while True:
+        if step == 1:
+            print()
+            print_colored("  " + _title_rule("🔗 LINK SYLLABUS · STEP 1/4: SYLLABUS"), COLORS.CYAN)
+            if hidden_syl:
+                print_colored(f"  (i) {hidden_syl} fully-linked syllabus(es) hidden", COLORS.YELLOW)
+            print("  " + "─" * (_QB_WIDTH - 6))
+            for i, s in enumerate(syllabi, 1):
+                lvl = color_text(f"[L{s['level']}]", COLORS.YELLOW) if s.get('level') else "    "
+                pcnt = len(avail_papers_by_syl.get(s['id'], []))
+                p_info = color_text(f"({pcnt} paper{'s' if pcnt != 1 else ''})", COLORS.BLUE)
+                lcnt = syl_link_counts.get(s['id'], 0)
+                l_badge = f"  {color_text(f'[{lcnt} linked]', COLORS.GREEN)}" if lcnt else ""
+                print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {lvl} {s['display_name']}  {p_info}{l_badge}")
+            print(f"     {color_text('0.', COLORS.RED)} Cancel")
+            c = input(color_text("  Choose syllabus: ", COLORS.MAGENTA)).strip().lower()
+            if c in ('0', ''):
+                return None
+            if c.isdigit() and 1 <= int(c) <= len(syllabi):
+                syllabus = syllabi[int(c) - 1]
+                step = 2
+            else:
+                print_colored("[!] Invalid choice.", COLORS.RED)
 
-    subjects = avail_subjects_by_paper.get(paper['paper_key'], [])
-    hidden_s = total_subjects_by_paper.get(paper['paper_key'], 0) - len(subjects)
-    print()
-    print_colored("  " + _title_rule("📚 LINK SYLLABUS · STEP 3/4: SUBJECT"), COLORS.CYAN)
-    print_colored(f"  📍 {syllabus['display_name']}  ›  {paper['display_name']}", COLORS.GREEN)
-    if hidden_s > 0:
-        print_colored(f"  (i) {hidden_s} fully-linked subject(s) hidden", COLORS.YELLOW)
-    print("  " + "─" * (_QB_WIDTH - 6))
-    for i, s in enumerate(subjects, 1):
-        code = str(s.get('chapter') or '').zfill(2)
-        grp = f"  {color_text('[' + s['group'] + ']', COLORS.YELLOW)}" if s.get('group') else ""
-        lcnt = subj_link_counts.get((paper['paper_key'], code), 0)
-        l_badge = f"  {color_text(f'[{lcnt} linked]', COLORS.GREEN)}" if lcnt else ""
-        print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {color_text(code, COLORS.CYAN, bold=True)} — {s['name']}{grp}{l_badge}")
-    print(f"     {color_text('0.', COLORS.RED)} Cancel")
-    c = input(color_text("  Choose subject: ", COLORS.MAGENTA)).strip()
-    if not c.isdigit() or int(c) == 0 or int(c) > len(subjects):
-        return None
-    subject = subjects[int(c) - 1]
-    subj_code = str(subject.get('chapter') or '').zfill(2)
+        elif step == 2:
+            papers = avail_papers_by_syl.get(syllabus['id'], [])
+            hidden_p = total_papers_by_syl.get(syllabus['id'], 0) - len(papers)
+            print()
+            print_colored("  " + _title_rule("📄 LINK SYLLABUS · STEP 2/4: PAPER"), COLORS.CYAN)
+            print_colored(f"  📍 {syllabus['display_name']}", COLORS.GREEN)
+            if hidden_p > 0:
+                print_colored(f"  (i) {hidden_p} fully-linked paper(s) hidden", COLORS.YELLOW)
+            print("  " + "─" * (_QB_WIDTH - 6))
+            for i, p in enumerate(papers, 1):
+                lcnt = paper_link_counts.get(p['paper_key'], 0)
+                l_badge = f"  {color_text(f'[{lcnt} linked]', COLORS.GREEN)}" if lcnt else ""
+                print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {p['display_name']}  {color_text('[' + p['paper_key'] + ']', COLORS.BLUE)}{l_badge}")
+            print(f"     {color_text('b.', COLORS.YELLOW)} Back to syllabi    {color_text('0.', COLORS.RED)} Cancel")
+            c = input(color_text("  Choose paper: ", COLORS.MAGENTA)).strip().lower()
+            if c in ('0', ''):
+                return None
+            if c == 'b':
+                step = 1
+            elif c.isdigit() and 1 <= int(c) <= len(papers):
+                paper = papers[int(c) - 1]
+                step = 3
+            else:
+                print_colored("[!] Invalid choice.", COLORS.RED)
 
-    chapters = avail_chapters_by_subj.get(subject['id'], [])
-    hidden_ch = len(chapters_by_subj.get(subject['id'], [])) - len(chapters)
-    print()
-    print_colored("  " + _title_rule("📖 LINK SYLLABUS · STEP 4/4: CHAPTER"), COLORS.CYAN)
-    print_colored(f"  📍 {syllabus['display_name']}  ›  {paper['display_name']}  ›  {subj_code} {subject['name']}", COLORS.GREEN)
-    if hidden_ch > 0:
-        print_colored(f"  (i) {hidden_ch} already-linked chapter(s) hidden", COLORS.YELLOW)
-    print("  " + "─" * (_QB_WIDTH - 6))
-    for i, ch in enumerate(chapters, 1):
-        code = str(ch.get('chapter_code') or '').zfill(2)
-        print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {color_text(code, COLORS.GREEN, bold=True)} — {ch['name']}")
-    print(f"     {color_text('0.', COLORS.RED)} Cancel")
-    c = input(color_text("  Choose chapter: ", COLORS.MAGENTA)).strip()
-    if not c.isdigit() or int(c) == 0 or int(c) > len(chapters):
-        return None
-    chapter = chapters[int(c) - 1]
-    chap_code = str(chapter.get('chapter_code') or '').zfill(2)
+        elif step == 3:
+            subjects = avail_subjects_by_paper.get(paper['paper_key'], [])
+            hidden_s = total_subjects_by_paper.get(paper['paper_key'], 0) - len(subjects)
+            print()
+            print_colored("  " + _title_rule("📚 LINK SYLLABUS · STEP 3/4: SUBJECT"), COLORS.CYAN)
+            print_colored(f"  📍 {syllabus['display_name']}  ›  {paper['display_name']}", COLORS.GREEN)
+            if hidden_s > 0:
+                print_colored(f"  (i) {hidden_s} fully-linked subject(s) hidden", COLORS.YELLOW)
+            print("  " + "─" * (_QB_WIDTH - 6))
+            for i, s in enumerate(subjects, 1):
+                code = str(s.get('chapter') or '').zfill(2)
+                grp = f"  {color_text('[' + s['group'] + ']', COLORS.YELLOW)}" if s.get('group') else ""
+                lcnt = subj_link_counts.get((paper['paper_key'], code), 0)
+                l_badge = f"  {color_text(f'[{lcnt} linked]', COLORS.GREEN)}" if lcnt else ""
+                print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {color_text(code, COLORS.CYAN, bold=True)} — {s['name']}{grp}{l_badge}")
+            print(f"     {color_text('b.', COLORS.YELLOW)} Back to papers     {color_text('0.', COLORS.RED)} Cancel")
+            c = input(color_text("  Choose subject: ", COLORS.MAGENTA)).strip().lower()
+            if c in ('0', ''):
+                return None
+            if c == 'b':
+                step = 2
+            elif c.isdigit() and 1 <= int(c) <= len(subjects):
+                subject = subjects[int(c) - 1]
+                subj_code = str(subject.get('chapter') or '').zfill(2)
+                step = 4
+            else:
+                print_colored("[!] Invalid choice.", COLORS.RED)
 
-    return (paper['paper_key'], f"{subj_code}.{chap_code}", subj_code, chap_code)
+        elif step == 4:
+            chapters = avail_chapters_by_subj.get(subject['id'], [])
+            hidden_ch = len(chapters_by_subj.get(subject['id'], [])) - len(chapters)
+            print()
+            print_colored("  " + _title_rule("📖 LINK SYLLABUS · STEP 4/4: CHAPTER"), COLORS.CYAN)
+            print_colored(f"  📍 {syllabus['display_name']}  ›  {paper['display_name']}  ›  {subj_code} {subject['name']}", COLORS.GREEN)
+            if hidden_ch > 0:
+                print_colored(f"  (i) {hidden_ch} already-linked chapter(s) hidden", COLORS.YELLOW)
+            print("  " + "─" * (_QB_WIDTH - 6))
+            for i, ch in enumerate(chapters, 1):
+                code = str(ch.get('chapter_code') or '').zfill(2)
+                print(f"    {color_text(f'{i:2}.', COLORS.WHITE, bold=True)} {color_text(code, COLORS.GREEN, bold=True)} — {ch['name']}")
+            print(f"     {color_text('b.', COLORS.YELLOW)} Back to subjects   {color_text('0.', COLORS.RED)} Cancel")
+            c = input(color_text("  Choose chapter: ", COLORS.MAGENTA)).strip().lower()
+            if c in ('0', ''):
+                return None
+            if c == 'b':
+                step = 3
+            elif c.isdigit() and 1 <= int(c) <= len(chapters):
+                chapter = chapters[int(c) - 1]
+                chap_code = str(chapter.get('chapter_code') or '').zfill(2)
+                return (paper['paper_key'], f"{subj_code}.{chap_code}", subj_code, chap_code)
+            else:
+                print_colored("[!] Invalid choice.", COLORS.RED)
 
 
 def _add_question_link_interactive(q):
