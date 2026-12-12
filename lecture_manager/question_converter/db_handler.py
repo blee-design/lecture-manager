@@ -595,12 +595,14 @@ def _convert_to_db_fields(q_dict):
         'question_date': q_dict.get('question_date'),
         'institution': q_dict.get('institution'),
         'level': q_dict.get('level'),
+        'alias': q_dict.get('alias'),
         'paper': q_dict.get('paper'),
         'group': q_dict.get('group'),
         'subject': q_dict.get('subject'),
         'marks': q_dict.get('marks'),
         'marks_breakdown': q_dict.get('marks_breakdown'),
         'chapter': q_dict.get('chapter'),
+        'syllabus_code': q_dict.get('syllabus_code'),
         'question_number': str(q_dict.get('question_no', '')).zfill(2),
         'nepali_transcription': q_dict.get('nepali_transcription') or q_dict.get('text'),
         'english_transcription': q_dict.get('english_transcription') or q_dict.get('english'),
@@ -613,11 +615,17 @@ def _convert_to_db_fields(q_dict):
         'correct_feedback': q_dict.get('correct_feedback'),
         'partially_correct_feedback': q_dict.get('partially_correct_feedback'),
         'incorrect_feedback': q_dict.get('incorrect_feedback'),
+        'feedback_true': q_dict.get('feedback_true'),
+        'feedback_false': q_dict.get('feedback_false'),
         'response_lines': q_dict.get('lines', 15),
         'attachments': q_dict.get('attachments', 0),
         'filetypes': q_dict.get('filetypes', '.doc,.docx,.pdf,.png,.jpg,.jpeg'),
         'maxbytes': q_dict.get('maxbytes', 2097152),
         'grader_info': q_dict.get('grader_info'),
+        'penalty': q_dict.get('penalty', 0),
+        'type': q_dict.get('type', 'essay'),
+        'exam_type': q_dict.get('exam_type') or 'open',
+        'source': q_dict.get('source'),
     }
 
 def update_question(qid, **kwargs):
@@ -943,6 +951,13 @@ def get_questions(filters=None):
             'exam_type': row.get('exam_type') or 'open',
             'syllabus_code': row.get('syllabus_code') or '',
             'passage_id':    row.get('passage_id'),
+            'feedback_true': row.get('feedback_true') or '',
+            'feedback_false': row.get('feedback_false') or '',
+            'grader_info':   row.get('grader_info') or '',
+            'lines':         row.get('response_lines', 15),
+            'attachments':   row.get('attachments', 0),
+            'filetypes':     row.get('filetypes', '.doc,.docx,.pdf,.png,.jpg,.jpeg'),
+            'maxbytes':      row.get('maxbytes', 2097152),
         }
 
         # Fetch options
