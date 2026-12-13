@@ -1072,12 +1072,25 @@ def import_from_file(file_path, format, source=None, args=None):
 
         # ---- Verbose duplicate check info (restored) ----
         if args.verbose:
+            _dbg_inst = q.get('institution')
+            _dbg_lvl = q.get('level')
+            _dbg_paper = map_paper_value(clean_value(q.get('paper')), level=clean_value(_dbg_lvl)) or q.get('paper')
+            _dbg_grp = q.get('group')
+            if _dbg_paper and (not _dbg_inst or not _dbg_lvl or not _dbg_grp):
+                try:
+                    from ..question_bank import detect_syllabus_defaults
+                    _syl = detect_syllabus_defaults(_dbg_paper, clean_value(q.get('syllabus_code')))
+                    _dbg_inst = _dbg_inst or _syl.get('institution')
+                    _dbg_lvl = _dbg_lvl or _syl.get('level')
+                    _dbg_grp = _dbg_grp or _syl.get('group')
+                except Exception:
+                    pass
             dup_info = (
                 f"date={q.get('question_date')}, "
-                f"institution={q.get('institution')}, "
-                f"level={q.get('level')}, "
-                f"paper={q.get('paper')}, "
-                f"group={q.get('group')}, "
+                f"institution={_dbg_inst}, "
+                f"level={_dbg_lvl}, "
+                f"paper={_dbg_paper}, "
+                f"group={_dbg_grp}, "
                 f"qno={q_no}"
             )
             print(f"[DEBUG] Checking duplicate: {dup_info}")
