@@ -383,15 +383,16 @@ def get_paper_breakdown(tally_data=None):
     data = tally_data if tally_data is not None else collect_tally_data()
     records = data['records']
     correctly_placed = data['correctly_placed']
+    cloud_only = data.get('cloud_only', [])
     missing = data['missing']
     orphan = data['orphan']
 
     papers = _papers()   # {paper_key: {paper_key, display_name, folder_name, ...}}
     paper_keys = list(papers.keys())
 
-    breakdown = {p: {'records': 0, 'files': 0, 'correctly_placed': 0, 'missing': 0, 'orphan': 0}
+    breakdown = {p: {'records': 0, 'cloud_only': 0, 'files': 0, 'correctly_placed': 0, 'missing': 0, 'orphan': 0}
                  for p in paper_keys}
-    breakdown['unknown'] = {'records': 0, 'files': 0, 'correctly_placed': 0, 'missing': 0, 'orphan': 0}
+    breakdown['unknown'] = {'records': 0, 'cloud_only': 0, 'files': 0, 'correctly_placed': 0, 'missing': 0, 'orphan': 0}
 
     # Count records per paper
     for rec in records:
@@ -400,6 +401,14 @@ def get_paper_breakdown(tally_data=None):
             breakdown[paper]['records'] += 1
         else:
             breakdown['unknown']['records'] += 1
+
+    # Count cloud-only records per paper
+    for rec in cloud_only:
+        paper = rec.get('paper')
+        if paper in breakdown:
+            breakdown[paper]['cloud_only'] += 1
+        else:
+            breakdown['unknown']['cloud_only'] += 1
 
     # Count correctly placed per paper
     for rec in correctly_placed:
@@ -467,13 +476,14 @@ def show_paper_breakdown(tally_data=None):
                 'papers': [],
             }
         d = breakdown.get(paper_key, {
-            'records': 0, 'files': 0, 'correctly_placed': 0,
+            'records': 0, 'cloud_only': 0, 'files': 0, 'correctly_placed': 0,
             'missing': 0, 'orphan': 0,
         })
         grouped[sid]['papers'].append({
             'key':         paper_key,
             'name':        cfg.get('display_name', paper_key),
             'records':     d['records'],
+            'cloud':       d.get('cloud_only', 0),
             'files':       d['files'],
             'matched':     d['correctly_placed'],
             'missing':     d['missing'],
@@ -492,7 +502,7 @@ def show_paper_breakdown(tally_data=None):
     sorted_groups = sorted(grouped.items(), key=_syl_sort)
 
     unknown = breakdown.get('unknown', {
-        'records': 0, 'files': 0, 'correctly_placed': 0,
+        'records': 0, 'cloud_only': 0, 'files': 0, 'correctly_placed': 0,
         'missing': 0, 'orphan': 0,
     })
 
@@ -505,8 +515,10 @@ def show_paper_breakdown(tally_data=None):
                            len('Paper')), MAX_NAME_WIDTH)
     width_records = max(max((len(str(p['records'])) for p in all_paper_rows), default=1),
                         len('Records'))
+    width_cloud   = max(max((len(str(p['cloud']))   for p in all_paper_rows), default=1),
+                        len('Cloud'))
     width_files   = max(max((len(str(p['files']))   for p in all_paper_rows), default=1),
-                        len('Files'))
+                        len('Local'))
     width_matched = max(max((len(str(p['matched'])) for p in all_paper_rows), default=1),
                         len('Matched'))
     width_missing = max(max((len(str(p['missing'])) for p in all_paper_rows), default=1),
@@ -514,24 +526,26 @@ def show_paper_breakdown(tally_data=None):
     width_orphan  = max(max((len(str(p['orphan']))  for p in all_paper_rows), default=1),
                         len('Orphan'))
 
-    SEP = 4
-    total_width = (width_name + SEP + width_records + SEP + width_files
+    SEP = 3
+    total_width = (width_name + SEP + width_records + SEP + width_cloud + SEP + width_files
                    + SEP + width_matched + SEP + width_missing
                    + SEP + width_orphan + 2)
 
-    def _fmt_row(name, r, f, m, miss, o):
+    def _fmt_row(name, r, c, f, m, miss, o):
         name_col = name[:width_name].ljust(width_name)
         return (f"  {name_col}" + " " * SEP +
                 f"{r:>{width_records}}" + " " * SEP +
+                f"{c:>{width_cloud}}"   + " " * SEP +
                 f"{f:>{width_files}}"   + " " * SEP +
                 f"{m:>{width_matched}}" + " " * SEP +
                 f"{miss:>{width_missing}}" + " " * SEP +
                 f"{o:>{width_orphan}}")
 
-    def _fmt_colored_row(name, r, f, m, miss, o, colour):
+    def _fmt_colored_row(name, r, c, f, m, miss, o, colour):
         name_col = name[:width_name].ljust(width_name)
         return (f"  {color_text(name_col, colour)}" + " " * SEP +
                 f"{r:>{width_records}}" + " " * SEP +
+                f"{c:>{width_cloud}}"   + " " * SEP +
                 f"{f:>{width_files}}"   + " " * SEP +
                 f"{m:>{width_matched}}" + " " * SEP +
                 f"{miss:>{width_missing}}" + " " * SEP +
@@ -539,12 +553,13 @@ def show_paper_breakdown(tally_data=None):
 
     # ---- Header ----
     print("\n" + "═" * total_width)
-    print_colored("  📊 PAPER BREAKDOWN", COLORS.CYAN, bold=True)
+    print_colored("  📊 PAPER BREAKDOWN (YouTube / Cloud & Local Lectures)", COLORS.CYAN, bold=True)
     print("═" * total_width)
 
     header = (f"  {'Paper':<{width_name}}" + " " * SEP +
               f"{'Records':>{width_records}}" + " " * SEP +
-              f"{'Files':>{width_files}}"   + " " * SEP +
+              f"{'Cloud':>{width_cloud}}"   + " " * SEP +
+              f"{'Local':>{width_files}}"   + " " * SEP +
               f"{'Matched':>{width_matched}}" + " " * SEP +
               f"{'Missing':>{width_missing}}" + " " * SEP +
               f"{'Orphan':>{width_orphan}}")
@@ -570,18 +585,18 @@ def show_paper_breakdown(tally_data=None):
             else:
                 colour = COLORS.RED
             print(_fmt_colored_row(
-                p['name'], p['records'], p['files'], p['matched'],
+                p['name'], p['records'], p['cloud'], p['files'], p['matched'],
                 p['missing'], p['orphan'], colour,
             ))
 
     # ---- Unknown (only if it has any numbers) ----
-    if any(unknown[k] for k in ('records', 'files', 'correctly_placed',
+    if any(unknown[k] for k in ('records', 'cloud_only', 'files', 'correctly_placed',
                                  'missing', 'orphan')):
         print()
         print_colored("  📚 Unknown (no paper)", COLORS.YELLOW, bold=True)
         print(_fmt_colored_row(
-            'Unknown (no paper)', unknown['records'], unknown['files'],
-            unknown['correctly_placed'], unknown['missing'],
+            'Unknown (no paper)', unknown['records'], unknown.get('cloud_only', 0),
+            unknown['files'], unknown['correctly_placed'], unknown['missing'],
             unknown['orphan'], COLORS.YELLOW,
         ))
 
@@ -590,30 +605,24 @@ def show_paper_breakdown(tally_data=None):
     print("─" * total_width)
 
     total_records = sum(p['records'] for p in all_paper_rows) + unknown['records']
+    total_cloud   = sum(p['cloud']   for p in all_paper_rows) + unknown.get('cloud_only', 0)
     total_files   = sum(p['files']   for p in all_paper_rows) + unknown['files']
     total_matched = sum(p['matched'] for p in all_paper_rows) + unknown['correctly_placed']
     total_missing = sum(p['missing'] for p in all_paper_rows) + unknown['missing']
     total_orphan  = sum(p['orphan']  for p in all_paper_rows) + unknown['orphan']
 
-    print(_fmt_row('TOTAL', total_records, total_files, total_matched,
+    print(_fmt_row('TOTAL', total_records, total_cloud, total_files, total_matched,
                    total_missing, total_orphan))
     print("═" * total_width)
 
     # ---- Footer ----
-    if total_files != total_records:
-        diff = abs(total_files - total_records)
+    if total_missing == 0 and total_orphan == 0:
         print_colored(
-            f"[i] There are {diff} more "
-            f"{'files' if total_files > total_records else 'records'} than "
-            f"{'records' if total_files > total_records else 'files'}. "
-            f"Run Option 19 (Tally) to investigate.",
-            COLORS.YELLOW,
+            f"✅ All lecture records accounted for ({total_matched} local, {total_cloud} cloud/YouTube).",
+            COLORS.GREEN,
         )
-    elif total_missing == 0 and total_orphan == 0:
-        print_colored("✅ All records have matching files in the right place.",
-                      COLORS.GREEN)
     else:
-        print_colored("[i] Check missing/orphan counts for details.", COLORS.BLUE)
+        print_colored("[i] Check missing/orphan counts for details (run Tally).", COLORS.YELLOW)
     print()
 
 def collect_facebook_tally_data():
@@ -1699,6 +1708,7 @@ def collect_tally_data():
     conn2.close()
 
     missing = []
+    cloud_only = []
     correctly_placed = []
     mismatched = []
 
@@ -1731,6 +1741,11 @@ def collect_tally_data():
 
         if matched:
             correctly_placed.append(rec)
+        elif not file_hash and (
+            rec.get('mirror_video_id')
+            or rec.get('youtube_upload_status') == 'uploaded'
+        ):
+            cloud_only.append(rec)
         else:
             missing.append(rec)
 
@@ -1740,6 +1755,7 @@ def collect_tally_data():
         'records': records,
         'all_files': all_files,
         'correctly_placed': correctly_placed,
+        'cloud_only': cloud_only,
         'missing': missing,
         'orphan': orphan,
         'mismatched': mismatched,

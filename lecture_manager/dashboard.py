@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from collections import Counter
 from .db import get_connection, TABLE_NAME
 from .file_manager import ROOT_DIR, collect_tally_data, show_paper_breakdown, collect_facebook_tally_data, _papers
-from .utils import print_colored, color_text, COLORS
+from .utils import print_colored, color_text, COLORS, TRASH_DIR
 
 # Box drawing helpers
 BOX_WIDTH = 72
@@ -50,8 +50,20 @@ def get_storage_usage(path):
         return "N/A"
 
 
+def _fmt_bytes(num_bytes):
+    if num_bytes <= 0:
+        return "0B"
+    for unit in ('B', 'K', 'M', 'G', 'T'):
+        if num_bytes < 1024.0 or unit == 'T':
+            return f"{int(num_bytes)}{unit}" if unit == 'B' else f"{num_bytes:.1f}{unit}"
+        num_bytes /= 1024.0
+
+
 def get_paper_sizes():
-    """Return {display_name: human-readable size} using dynamic papers."""
+    """Return {display_name: human-readable video size} for each paper (excludes Facebook & trash)."""
+    exts = ('.mp4', '.mkv', '.webm', '.avi', '.mov')
+    facebook_dir = os.path.abspath(os.path.join(ROOT_DIR, 'facebook'))
+    trash_dir = os.path.abspath(TRASH_DIR)
     sizes = {}
     for key, cfg in _papers().items():
         folder = cfg.get('folder_name', '')
@@ -59,15 +71,36 @@ def get_paper_sizes():
         if not folder:
             continue
         full_path = os.path.join(ROOT_DIR, folder)
-        sizes[display] = get_storage_usage(full_path) if os.path.exists(full_path) else "0B"
+        if not os.path.exists(full_path):
+            sizes[display] = "0B"
+            continue
+        total_bytes = 0
+        for root, dirs, files in os.walk(full_path):
+            abs_root = os.path.abspath(root)
+            if abs_root.startswith(facebook_dir) or abs_root.startswith(trash_dir):
+                dirs[:] = []
+                continue
+            for f in files:
+                if f.lower().endswith(exts):
+                    try:
+                        total_bytes += os.path.getsize(os.path.join(root, f))
+                    except OSError:
+                        pass
+        sizes[display] = _fmt_bytes(total_bytes)
     return sizes
 
 
 def get_file_type_counts():
-    """Count video files by extension in the library."""
+    """Count local lecture video files by extension (excludes Facebook & trash)."""
     exts = ('.mp4', '.mkv', '.webm', '.avi', '.mov')
     counts = Counter()
-    for root, _, files in os.walk(ROOT_DIR):
+    facebook_dir = os.path.abspath(os.path.join(ROOT_DIR, 'facebook'))
+    trash_dir = os.path.abspath(TRASH_DIR)
+    for root, dirs, files in os.walk(ROOT_DIR):
+        abs_root = os.path.abspath(root)
+        if abs_root.startswith(facebook_dir) or abs_root.startswith(trash_dir):
+            dirs[:] = []
+            continue
         for f in files:
             if f.lower().endswith(exts):
                 counts[os.path.splitext(f)[1].lower()] += 1
@@ -386,6 +419,7 @@ def show_dashboard():
     total_records = len(tally['records'])
     total_files = len(tally['all_files'])
     correctly_placed = len(tally['correctly_placed'])
+    cloud_only = len(tally.get('cloud_only', []))
     missing = len(tally['missing'])
     orphan = len(tally['orphan'])
     mismatched = len(tally['mismatched'])
@@ -424,11 +458,14 @@ def show_dashboard():
         return f"{label:<20}{color_text(str(value) + mark, color)}"
 
     print(_box_line(
-        stat_cell("Total Records", total_records) + "     " +
-        stat_cell("Total Files", total_files)
+        stat_cell("Lecture Records", total_records) + "     " +
+        stat_cell("Local Video Files", total_files)
     ))
     print(_box_line(
-        stat_cell("Correctly Placed", correctly_placed, COLORS.GREEN, ok=True) + "     " +
+        stat_cell("Cloud / YouTube", cloud_only, COLORS.CYAN) + "     " +
+        stat_cell("Correctly Placed", correctly_placed, COLORS.GREEN, ok=(correctly_placed > 0))
+    ))
+    print(_box_line(
         stat_cell("Library Size", storage, COLORS.BLUE)
     ))
     print(_box_blank())
@@ -547,7 +584,7 @@ def show_dashboard():
     # ---------- File types ----------
     if file_counts:
         total_ext = sum(file_counts.values())
-        print(_box_header("🎬  FILE TYPES"))
+        print(_box_header("🎬  LECTURE FILE TYPES (Local Disk)"))
         print(_box_blank())
         for ext, count in sorted(file_counts.items(), key=lambda x: -x[1]):
             pct = (count / total_ext * 100) if total_ext else 0
@@ -607,13 +644,23 @@ def show_dashboard():
         print()
 
     # ---------- Facebook ----------
+    fb_tally = collect_facebook_tally_data()
+    fb_dir = os.path.join(ROOT_DIR, 'facebook')
+    fb_size = get_storage_usage(fb_dir) if os.path.exists(fb_dir) else "0B"
     if fb_tally['total_entries'] > 0 or fb_tally['orphan'] or fb_tally['missing']:
-        print(_box_header("📘  FACEBOOK"))
+        fb_video_files = sum(
+            1 for fp in fb_tally['files_found']
+            if fp.lower().endswith(('.mp4', '.mkv', '.webm', '.avi', '.mov'))
+        )
+        fb_photo_files = len(fb_tally['files_found']) - fb_video_files
+        print(_box_header("📘  FACEBOOK (Separate from Lectures)"))
         print(_box_blank())
         print(_box_line(f"  Entries : {fb_tally['total_entries']}  "
                         f"(videos: {fb_tally['by_type']['video']}, "
                         f"photos: {fb_tally['by_type']['photo']})"))
-        print(_box_line(f"  Files   : {len(fb_tally['files_found'])} on disk"))
+        print(_box_line(f"  On Disk : {len(fb_tally['files_found'])} files  "
+                        f"(videos: {fb_video_files}, photos: {fb_photo_files})  "
+                        f"[{color_text(fb_size, COLORS.BLUE)}]"))
         if fb_tally['missing']:
             print(_box_line(color_text(f"  ❌ Missing: {len(fb_tally['missing'])} entries", COLORS.RED)))
         if fb_tally['orphan']:
