@@ -1074,12 +1074,15 @@ def import_from_file(file_path, format, source=None, args=None):
         if args.verbose:
             _dbg_inst = q.get('institution')
             _dbg_lvl = q.get('level')
-            _dbg_paper = map_paper_value(clean_value(q.get('paper')), level=clean_value(_dbg_lvl)) or q.get('paper')
+            _raw_paper = str(q.get('paper')).strip() if q.get('paper') is not None else None
+            _raw_lvl = str(_dbg_lvl).strip() if _dbg_lvl is not None else None
+            _dbg_paper = map_paper_value(_raw_paper or None, level=_raw_lvl or None) or q.get('paper')
             _dbg_grp = q.get('group')
             if _dbg_paper and (not _dbg_inst or not _dbg_lvl or not _dbg_grp):
                 try:
                     from ..question_bank import detect_syllabus_defaults
-                    _syl = detect_syllabus_defaults(_dbg_paper, clean_value(q.get('syllabus_code')))
+                    _raw_code = str(q.get('syllabus_code')).strip() if q.get('syllabus_code') is not None else None
+                    _syl = detect_syllabus_defaults(_dbg_paper, _raw_code or None)
                     _dbg_inst = _dbg_inst or _syl.get('institution')
                     _dbg_lvl = _dbg_lvl or _syl.get('level')
                     _dbg_grp = _dbg_grp or _syl.get('group')
