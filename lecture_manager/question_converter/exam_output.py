@@ -1235,8 +1235,23 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
         except (TypeError, ValueError):
             return False
 
-    def _answer_html(q):
+    def _show_ans_for(q):
         if not include_answers:
+            return False
+        if isinstance(include_answers, (set, list, tuple)):
+            qtype = (q.get('type') or '').strip().lower()
+            if not qtype:
+                if q.get('pairs'):
+                    qtype = 'matching'
+                elif q.get('options'):
+                    qtype = 'multichoice'
+                else:
+                    qtype = 'essay'
+            return qtype in {str(t).strip().lower() for t in include_answers}
+        return True
+
+    def _answer_html(q):
+        if not _show_ans_for(q):
             return ''
 
         qtype = (q.get('type') or '').strip().lower()
@@ -1329,6 +1344,7 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
                     p_html = _render_passage(q.get('passage_id'))
                     stem = _stem_html(q)
 
+                    show_ans_q = _show_ans_for(q)
                     extra_html = ''
                     opts = q.get('options') or []
                     if opts:
@@ -1337,7 +1353,7 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
                         for idx, opt in enumerate(opts):
                             lbl = letters[idx] if idx < len(letters) else str(idx + 1)
                             opt_txt = _rich_html((opt.get('text') or '').strip())
-                            is_corr = include_answers and _is_opt_correct(opt)
+                            is_corr = show_ans_q and _is_opt_correct(opt)
                             cls = 'mcq-opt mcq-opt-correct' if is_corr else 'mcq-opt'
                             mark = ' &#10003;' if is_corr else ''
                             opt_items.append(f'<div class="{cls}">({lbl}) {opt_txt}{mark}</div>')
@@ -1345,7 +1361,7 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
 
                     pairs = q.get('pairs') or []
                     if pairs:
-                        if include_answers:
+                        if show_ans_q:
                             col_b = [pr.get("answer") or "" for pr in pairs]
                         else:
                             # Sort Column B alphabetically on exam paper so answers aren't aligned

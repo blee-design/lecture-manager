@@ -1143,10 +1143,11 @@ def _get_filtered_questions_interactive():
                 if not type_rows:
                     type_rows = [('essay', 0), ('multichoice', 0), ('truefalse', 0), ('matching', 0)]
                 type_choices = [r[0] for r in type_rows]
-                print("\n  Available types:")
+                print("\n  Available types (e.g. 1,2 · !1 to exclude · a for all):")
                 for ti, (tname, tcnt) in enumerate(type_rows, 1):
                     cnt_str = f" ({tcnt})" if tcnt else ""
                     print(f"    {ti}. {tname}{cnt_str}")
+                print("    a. All types (clear filter)")
 
             new_val = input(color_text(
                 f"New value for {label}{hint} ('clear' to reset) [{current}]: ",
@@ -1154,17 +1155,24 @@ def _get_filtered_questions_interactive():
 
             if not new_val:
                 print_colored("[i] No change.", COLORS.YELLOW)
-            elif new_val.lower() in ('clear', 'none', 'null'):
+            elif new_val.lower() in ('clear', 'none', 'null') or (
+                key == 'type' and new_val.lower() in ('a', 'all')
+            ):
                 filters[key] = ''
-                print_colored(f"[✓] {label} cleared.", COLORS.GREEN)
+                print_colored(f"[✓] {label} cleared (all types).", COLORS.GREEN)
             else:
                 if key == 'type' and type_choices:
                     mapped = []
                     for part in new_val.split(','):
                         p = part.strip()
-                        if p.isdigit() and 1 <= int(p) <= len(type_choices):
-                            mapped.append(type_choices[int(p) - 1])
-                        elif p:
+                        if not p:
+                            continue
+                        neg = p.startswith('!')
+                        core = p[1:].strip() if neg else p
+                        if core.isdigit() and 1 <= int(core) <= len(type_choices):
+                            tname = type_choices[int(core) - 1]
+                            mapped.append(f"!{tname}" if neg else tname)
+                        else:
                             mapped.append(p)
                     new_val = ','.join(mapped)
                 filters[key] = new_val
@@ -3987,9 +3995,40 @@ def question_export_menu():
                                          COLORS.MAGENTA)).strip().lower() or 'both')
             if lang_raw not in ('both', 'nepali', 'english'):
                 lang_raw = 'both'
-            ans_raw = input(color_text("Include answers? (y/n, default n): ",
-                                       COLORS.MAGENTA)).strip().lower()
-            include_answers = ans_raw in ('y', 'yes', '1', 'true')
+            type_counts = {}
+            for _q in filtered:
+                _t = (_q.get('type') or 'essay').strip().lower()
+                type_counts[_t] = type_counts.get(_t, 0) + 1
+            present_types = list(type_counts.keys())
+
+            if len(present_types) > 1:
+                print("\n  Include answers for which question types?")
+                print("    0. None (no answers)  [default]")
+                print("    a. All types")
+                for ti, tname in enumerate(present_types, 1):
+                    print(f"    {ti}. {tname} ({type_counts[tname]})")
+                ans_raw = input(color_text(
+                    "Choose (0 / a / comma numbers e.g. 1,2, default 0): ",
+                    COLORS.MAGENTA)).strip().lower()
+                if not ans_raw or ans_raw in ('0', 'n', 'no', 'none'):
+                    include_answers = False
+                elif ans_raw in ('a', 'all', 'y', 'yes'):
+                    include_answers = True
+                else:
+                    selected_types = set()
+                    for part in ans_raw.split(','):
+                        p = part.strip()
+                        if p.isdigit() and 1 <= int(p) <= len(present_types):
+                            selected_types.add(present_types[int(p) - 1])
+                        elif p in type_counts:
+                            selected_types.add(p)
+                    include_answers = selected_types if selected_types else False
+            else:
+                only_type = present_types[0] if present_types else 'questions'
+                ans_raw = input(color_text(
+                    f"Include answers for {only_type}? (y/n, default n): ",
+                    COLORS.MAGENTA)).strip().lower()
+                include_answers = ans_raw in ('y', 'yes', '1', 'true')
             try:
                 create_exam_pdf(filtered, outfile, verbose=True,
                                 time_minutes=time_min, full_marks=fm_val,
