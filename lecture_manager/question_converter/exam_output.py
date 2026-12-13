@@ -1077,7 +1077,7 @@ def create_exam_html(questions, output_file, verbose=False, time_minutes=90, pas
 
 
 def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
-                    full_marks=None, lang='both'):
+                    full_marks=None, lang='both', include_answers=False):
     """
     Generate a printable, 100% text-based (vector) A4 exam question paper PDF
     using WeasyPrint, grouped by Group -> Subject -> Chapter.
@@ -1227,6 +1227,91 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
             )
         return _rich_html(nep or eng or raw_txt)
 
+    def _is_opt_correct(opt):
+        if opt.get('correct'):
+            return True
+        try:
+            return float(opt.get('fraction') or 0) > 0
+        except (TypeError, ValueError):
+            return False
+
+    def _answer_html(q):
+        if not include_answers:
+            return ''
+
+        qtype = (q.get('type') or '').strip().lower()
+        opts = q.get('options') or []
+        pairs = q.get('pairs') or []
+        if not qtype:
+            if pairs:
+                qtype = 'matching'
+            elif opts:
+                qtype = 'multichoice'
+            else:
+                qtype = 'essay'
+
+        parts = []
+        gf = (q.get('general_feedback') or '').strip()
+
+        if qtype == 'multichoice':
+            letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+            correct_items = []
+            for idx, opt in enumerate(opts):
+                if _is_opt_correct(opt):
+                    lbl = letters[idx] if idx < len(letters) else str(idx + 1)
+                    txt = _rich_html((opt.get('text') or '').strip())
+                    correct_items.append(f'({lbl}) {txt}' if txt else f'({lbl})')
+            if correct_items:
+                parts.append(
+                    f'<div><strong>Answer:</strong> {", ".join(correct_items)}</div>'
+                )
+            if gf:
+                parts.append(f'<div><strong>Explanation:</strong> {_rich_html(gf)}</div>')
+
+        elif qtype == 'truefalse':
+            correct_opt = next((o for o in opts if _is_opt_correct(o)), None)
+            ans_text = (correct_opt.get('text') or '').strip() if correct_opt else ''
+            if ans_text:
+                parts.append(f'<div><strong>Answer:</strong> {escape(ans_text)}</div>')
+            if gf:
+                parts.append(f'<div><strong>Explanation:</strong> {_rich_html(gf)}</div>')
+            else:
+                fb = ''
+                if ans_text.lower() == 'true':
+                    fb = (q.get('feedback_true') or '').strip()
+                elif ans_text.lower() == 'false':
+                    fb = (q.get('feedback_false') or '').strip()
+                if fb:
+                    parts.append(f'<div><strong>Feedback:</strong> {_rich_html(fb)}</div>')
+
+        elif qtype == 'matching':
+            if pairs:
+                match_lines = [
+                    f'{i}. {safe_html(pr.get("subquestion") or "")} &rarr; '
+                    f'<strong>{safe_html(pr.get("answer") or "")}</strong>'
+                    for i, pr in enumerate(pairs, 1)
+                ]
+                parts.append(
+                    '<div><strong>Correct Matches:</strong><br>'
+                    + '<br>'.join(match_lines)
+                    + '</div>'
+                )
+            if gf:
+                parts.append(f'<div><strong>Explanation:</strong> {_rich_html(gf)}</div>')
+
+        else:  # essay or other open-ended types
+            gi = (q.get('grader_info') or '').strip()
+            if gi:
+                parts.append(
+                    f'<div><strong>Model Answer / Marking Guide:</strong> {_rich_html(gi)}</div>'
+                )
+            if gf:
+                parts.append(f'<div><strong>Explanation:</strong> {_rich_html(gf)}</div>')
+
+        if not parts:
+            return ''
+        return f'<div class="answer-box">{"".join(parts)}</div>'
+
     body_parts = []
     q_counter = 0
     for grp, subjects in grouped.items():
@@ -1252,15 +1337,26 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
                         for idx, opt in enumerate(opts):
                             lbl = letters[idx] if idx < len(letters) else str(idx + 1)
                             opt_txt = _rich_html((opt.get('text') or '').strip())
-                            opt_items.append(f'<div class="mcq-opt">({lbl}) {opt_txt}</div>')
+                            is_corr = include_answers and _is_opt_correct(opt)
+                            cls = 'mcq-opt mcq-opt-correct' if is_corr else 'mcq-opt'
+                            mark = ' &#10003;' if is_corr else ''
+                            opt_items.append(f'<div class="{cls}">({lbl}) {opt_txt}{mark}</div>')
                         extra_html = f'<div class="mcq-grid">{"".join(opt_items)}</div>'
 
                     pairs = q.get('pairs') or []
                     if pairs:
+                        if include_answers:
+                            col_b = [pr.get("answer") or "" for pr in pairs]
+                        else:
+                            # Sort Column B alphabetically on exam paper so answers aren't aligned
+                            col_b = sorted(
+                                [pr.get("answer") or "" for pr in pairs],
+                                key=lambda s: s.strip().lower(),
+                            )
                         rows_html = "".join(
-                            f'<tr><td>{safe_html(pr.get("subquestion") or "")}</td>'
-                            f'<td>{safe_html(pr.get("answer") or "")}</td></tr>'
-                            for pr in pairs
+                            f'<tr><td>{i}. {safe_html(pr.get("subquestion") or "")}</td>'
+                            f'<td>{safe_html(ans_b)}</td></tr>'
+                            for i, (pr, ans_b) in enumerate(zip(pairs, col_b), 1)
                         )
                         extra_html += (
                             '<table class="match-table">'
@@ -1268,12 +1364,14 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
                             f'{rows_html}</table>'
                         )
 
+                    ans_html = _answer_html(q)
+
                     body_parts.append(
                         f'<div class="question-block">'
                         f'{p_html}'
                         f'<div class="q-row">'
                         f'<div class="q-num">{q_counter}.</div>'
-                        f'<div class="q-body">{stem}{extra_html}</div>'
+                        f'<div class="q-body">{stem}{extra_html}{ans_html}</div>'
                         f'{marks_html}'
                         f'</div></div>'
                     )
@@ -1281,6 +1379,8 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
     meta_left = f'Full Marks: {escape(str(full_marks))}'
     if date_line:
         meta_left += f' &nbsp;|&nbsp; Date: {escape(date_line)}'
+    if include_answers:
+        meta_left += ' &nbsp;|&nbsp; <em>With Answers</em>'
     meta_right = f'Time: {int(time_minutes)} Mins.' if time_minutes else ''
 
     html_doc = f"""<!DOCTYPE html>
@@ -1392,6 +1492,18 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
   }}
   .mcq-opt {{
     width: 46%;
+  }}
+  .mcq-opt-correct {{
+    font-weight: 700;
+    color: #0b5e2e;
+  }}
+  .answer-box {{
+    margin-top: 5px;
+    padding: 5px 8px;
+    border-left: 3px solid #1f7a4c;
+    background: #f3faf6;
+    font-size: 9.4pt;
+    line-height: 1.4;
   }}
   .match-table {{
     width: 100%;

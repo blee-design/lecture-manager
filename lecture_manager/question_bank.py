@@ -1082,7 +1082,7 @@ def _get_filtered_questions_interactive():
                     print(f"  {qid:>5} | {date} | {inst:<22} | {subj:<22} | Q{qno}")
 
         print("\n  " + color_text("OPTIONS:", COLORS.WHITE, bold=True))
-        print("  1-10. Edit filter (by number)")
+        print(f"  1-{len(filters)}. Edit filter (by number)")
         print("        Values: comma list · '..' for range · '!' to exclude")
         print("  90.  " + color_text("Execute with current filters", COLORS.GREEN, bold=True))
         print("   0.  " + color_text("Cancel", COLORS.RED))
@@ -1126,14 +1126,49 @@ def _get_filtered_questions_interactive():
                 hint = " (* = has value, - = empty)"
             else:
                 hint = ""
+            type_choices = []
+            if key == 'type':
+                try:
+                    conn_t = get_connection()
+                    cur_t = conn_t.cursor()
+                    cur_t.execute(
+                        "SELECT COALESCE(NULLIF(TRIM(type), ''), 'essay') AS t, COUNT(*) "
+                        "FROM questions GROUP BY t ORDER BY COUNT(*) DESC"
+                    )
+                    type_rows = cur_t.fetchall()
+                    cur_t.close()
+                    conn_t.close()
+                except Exception:
+                    type_rows = []
+                if not type_rows:
+                    type_rows = [('essay', 0), ('multichoice', 0), ('truefalse', 0), ('matching', 0)]
+                type_choices = [r[0] for r in type_rows]
+                print("\n  Available types:")
+                for ti, (tname, tcnt) in enumerate(type_rows, 1):
+                    cnt_str = f" ({tcnt})" if tcnt else ""
+                    print(f"    {ti}. {tname}{cnt_str}")
+
             new_val = input(color_text(
-                f"New value for {label}{hint} [{current}]: ",
+                f"New value for {label}{hint} ('clear' to reset) [{current}]: ",
                 COLORS.MAGENTA)).strip()
-            if new_val:
+
+            if not new_val:
+                print_colored("[i] No change.", COLORS.YELLOW)
+            elif new_val.lower() in ('clear', 'none', 'null'):
+                filters[key] = ''
+                print_colored(f"[✓] {label} cleared.", COLORS.GREEN)
+            else:
+                if key == 'type' and type_choices:
+                    mapped = []
+                    for part in new_val.split(','):
+                        p = part.strip()
+                        if p.isdigit() and 1 <= int(p) <= len(type_choices):
+                            mapped.append(type_choices[int(p) - 1])
+                        elif p:
+                            mapped.append(p)
+                    new_val = ','.join(mapped)
                 filters[key] = new_val
                 print_colored(f"[✓] {label} set to: {new_val}", COLORS.GREEN)
-            else:
-                print_colored("[i] No change.", COLORS.YELLOW)
             continue
 
         print_colored("[!] Invalid choice.", COLORS.RED)
@@ -3952,9 +3987,13 @@ def question_export_menu():
                                          COLORS.MAGENTA)).strip().lower() or 'both')
             if lang_raw not in ('both', 'nepali', 'english'):
                 lang_raw = 'both'
+            ans_raw = input(color_text("Include answers? (y/n, default n): ",
+                                       COLORS.MAGENTA)).strip().lower()
+            include_answers = ans_raw in ('y', 'yes', '1', 'true')
             try:
                 create_exam_pdf(filtered, outfile, verbose=True,
-                                time_minutes=time_min, full_marks=fm_val, lang=lang_raw)
+                                time_minutes=time_min, full_marks=fm_val,
+                                lang=lang_raw, include_answers=include_answers)
                 print_colored(f"[✓] Question Paper PDF saved to {outfile}", COLORS.GREEN)
             except Exception as e:
                 print_colored(f"[!] PDF export failed: {e}", COLORS.RED)
