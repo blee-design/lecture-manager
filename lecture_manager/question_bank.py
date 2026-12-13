@@ -3667,6 +3667,39 @@ def _preview_import_file(filepath, fmt):
         print_colored(f"[!] Preview failed: {e}", COLORS.RED)
         return None
 
+    # Enrich preview with syllabus defaults (mirrors insert_question)
+    if questions:
+        try:
+            from .question_converter.db_handler import map_paper_value
+        except Exception:
+            map_paper_value = None
+        for q in questions:
+            raw_paper = q.get('paper')
+            paper_key = raw_paper
+            if map_paper_value and raw_paper:
+                try:
+                    paper_key = map_paper_value(raw_paper, level=q.get('level')) or raw_paper
+                    q['paper'] = paper_key
+                except Exception:
+                    pass
+            if paper_key:
+                try:
+                    syl_def = detect_syllabus_defaults(paper_key, q.get('syllabus_code'))
+                    for k in ('institution', 'institution_abbr', 'level', 'alias'):
+                        if not q.get(k) and syl_def.get(k):
+                            q[k] = syl_def[k]
+                    if q.get('syllabus_code'):
+                        if syl_def.get('syllabus_code'):
+                            q['syllabus_code'] = syl_def['syllabus_code']
+                        if not q.get('subject') and syl_def.get('subject'):
+                            q['subject'] = syl_def['subject']
+                        if not q.get('chapter') and syl_def.get('chapter'):
+                            q['chapter'] = syl_def['chapter']
+                        if not q.get('group') and syl_def.get('group'):
+                            q['group'] = syl_def['group']
+                except Exception:
+                    pass
+
     _print_import_preview(filepath, questions)
     return questions
 
@@ -3713,6 +3746,16 @@ def _print_import_preview(filepath, questions):
     print(f"  Institution     : {_top(insts, 1)}")
     print(f"  Level(s)        : {_top(levels, 3)}")
     print(f"  Paper(s)        : {_top(papers, 2)}")
+    subjects = Counter(q.get('subject') for q in questions if q.get('subject'))
+    if subjects:
+        print(f"  Subject(s)      : {_top(subjects, 3)}")
+    syll_codes = Counter(q.get('syllabus_code') for q in questions if q.get('syllabus_code'))
+    if syll_codes:
+        print(f"  Syllabus Code(s): {_top(syll_codes, 4)}")
+    also_total = sum(len(q.get('also_in') or []) for q in questions)
+    if also_total:
+        also_qs = sum(1 for q in questions if q.get('also_in'))
+        print(f"  Also in         : {also_total} cross-syllabus link(s) across {also_qs} question(s)")
     print(f"  Source(s)       : {_top(sources, 3)}")
     print(f"  Type(s)         : {_top(types, 4)}")
     if any(q.get('marks') is not None for q in questions):
@@ -3785,7 +3828,11 @@ def question_import_menu():
             print("\nHow to handle duplicates?")
             print("  1. Skip duplicates (keep existing)")
             print("  2. Overwrite existing")
-            dup = input(color_text("Choose (1-2): ", COLORS.MAGENTA)).strip()
+            print("  0. Cancel (go back)")
+            dup = input(color_text("Choose (1-2, 0 to cancel): ", COLORS.MAGENTA)).strip()
+            if dup in ('0', ''):
+                print_colored("[i] Import cancelled.", COLORS.YELLOW)
+                continue
             if dup not in ('1', '2'):
                 print_colored("[!] Invalid choice.", COLORS.RED)
                 continue
