@@ -1498,6 +1498,7 @@ def main():
                 syllabus_key = None
                 subject_id = None
                 subject_name = None
+                resolved = {}
                 if syllabi:
                     print("\nSyllabi:")
                     for i, sy in enumerate(syllabi, 1):
@@ -1550,8 +1551,13 @@ def main():
                         title=title,
                         session_type=stype,
                         syllabus_key=syllabus_key,
+                        paper_key=resolved.get("paper_key"),
+                        paper_name=resolved.get("paper_name"),
+                        syllabus_code=resolved.get("syllabus_code"),
                         subject_id=subject_id,
                         subject_name=subject_name,
+                        chapter_id=resolved.get("chapter_id"),
+                        chapter_name=resolved.get("chapter_name"),
                         task_title=task_title,
                     )
                     end_s = sp.fmt_time(sp.compute_end_time(start_in, dur_min))
