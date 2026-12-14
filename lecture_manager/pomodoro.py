@@ -666,15 +666,50 @@ class PomodoroApp:
         canvas_width = event.width
         self.canvas.itemconfig(self.canvas_window, width=canvas_width)
 
+    def _is_inner_scrollable(self, widget):
+        """Return True if mouse is over an inner scrollable widget or Combobox dropdown."""
+        w = widget
+        while w is not None:
+            if isinstance(w, (tk.Listbox, tk.Text, ttk.Treeview)):
+                return True
+            if 'popdown' in str(w).lower():
+                return True
+            w = getattr(w, 'master', None)
+        return False
+
     def _bind_mousewheel(self):
         self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
-        self.canvas.bind_all("<Button-4>", lambda e: self.canvas.yview_scroll(-1, "units"))
-        self.canvas.bind_all("<Button-5>", lambda e: self.canvas.yview_scroll(1, "units"))
+        self.canvas.bind_all("<Button-4>", lambda e: self._on_linux_scroll(e, -1))
+        self.canvas.bind_all("<Button-5>", lambda e: self._on_linux_scroll(e, 1))
+
+    def _on_linux_scroll(self, event, direction):
+        if self._is_inner_scrollable(event.widget):
+            return
+        self.canvas.yview_scroll(direction * 3, "units")
 
     def _on_mousewheel(self, event):
+        if self._is_inner_scrollable(event.widget):
+            return
         self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     def build_ui(self):
+        # Fix Ctrl+A (Select All) across all Text and Entry widgets on Linux
+        def _select_all_text(e):
+            e.widget.tag_add("sel", "1.0", "end-1c")
+            e.widget.mark_set("insert", "1.0")
+            e.widget.see("insert")
+            return "break"
+
+        def _select_all_entry(e):
+            e.widget.select_range(0, "end")
+            e.widget.icursor("end")
+            return "break"
+
+        for seq in ("<Control-a>", "<Control-A>"):
+            self.root.bind_class("Text", seq, _select_all_text)
+            self.root.bind_class("Entry", seq, _select_all_entry)
+            self.root.bind_class("TEntry", seq, _select_all_entry)
+
         main = self._create_scrollable_container()
         main.columnconfigure(0, weight=1)
         main.columnconfigure(1, weight=1)
@@ -874,7 +909,8 @@ class PomodoroApp:
             nc, height=8, wrap='word',
             bg=PALETTE['card_hover'], fg=PALETTE['text'],
             insertbackground=PALETTE['text'],
-            relief='flat', borderwidth=0, padx=8, pady=6)
+            selectbackground=PALETTE['accent'], selectforeground='white',
+            relief='flat', borderwidth=0, padx=10, pady=8)
         self.notes_text.grid(row=0, column=0, sticky='nsew')
 
         # ==============================================================
