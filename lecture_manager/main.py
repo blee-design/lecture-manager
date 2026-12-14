@@ -1393,6 +1393,226 @@ def main():
         except Exception as e:
             print_colored(f"[!] Failed to launch Pomodoro: {e}", COLORS.RED)
 
+    def study_timetable_menu():
+        from . import study_planner as sp
+        from .app_config import get_setting, set_setting
+        from .syllabus_config import get_syllabi
+        from .db import get_connection
+
+        while True:
+            enabled = sp.is_timetable_enabled()
+            plan = sp.get_active_plan()
+            status_badge = color_text("ON", COLORS.GREEN) if enabled else color_text("OFF", COLORS.YELLOW)
+            print("\n" + "─" * 58)
+            print_colored(f"  📅 STUDY TIMETABLE  [Autoload: {status_badge} | Plan: {plan}]", COLORS.CYAN, bold=True)
+            print("─" * 58)
+            print("  1. 📅 View today's schedule")
+            print("  2. 🗓️  View weekly timetable (Sun–Sat)")
+            print("  3. ➕ Add timetable slot (auto-chained)")
+            print("  4. 📋 Copy day routine (e.g. Sun → Mon–Fri)")
+            print("  5. ⏯️  Toggle slot active / 🗑 Delete slot")
+            print("  6. ⚙️  Toggle autoload ON/OFF or switch plan")
+            print("  7. 📤 Export timetable / Full backup (JSON)")
+            print("  8. 📥 Import timetable / Restore backup (JSON)")
+            print("  0. 🔙 Back")
+            print("─" * 58)
+            ch = input(color_text("Choose an option: ", COLORS.MAGENTA)).strip()
+
+            if ch == '0':
+                return
+
+            elif ch == '1':
+                info = sp.get_current_and_next_slot(plan_name=plan)
+                dow = sp.today_dow()
+                print_colored(f"\nToday: {sp.DAY_NAMES[dow]} (Plan: {plan})", COLORS.CYAN, bold=True)
+                if info["current"]:
+                    c = info["current"]
+                    print_colored(
+                        f"  ▶ Active now: {c['start_str']}–{c['end_str']} | "
+                        f"{c['session_type']} | {c['syllabus_display']} · {c['subject_display']} "
+                        f"({c['duration_min']}m, ~{c['est_pomodoros']} pom)",
+                        COLORS.GREEN,
+                    )
+                else:
+                    print_colored("  ▶ Active now: (none)", COLORS.YELLOW)
+                if info["next"]:
+                    n = info["next"]
+                    print_colored(
+                        f"  ⏳ Up next:   {n['start_str']}–{n['end_str']} | "
+                        f"{n['session_type']} | {n['syllabus_display']} · {n['subject_display']}",
+                        COLORS.BLUE,
+                    )
+                slots = [
+                    s for s in sp.list_slots(plan_name=plan, include_inactive=True)
+                    if s["day_of_week"] in (dow, None) and not s["specific_date"]
+                ]
+                if not slots:
+                    print("  (No slots scheduled for today.)")
+                else:
+                    print()
+                    for s in slots:
+                        flag = "✓" if s["is_active"] else "⏸"
+                        lbl = s["subject_display"] or s["title"] or "(no subject)"
+                        print(f"  [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
+                              f"{s['session_type']:<9} | {s['syllabus_display']} · {lbl}")
+
+            elif ch == '2':
+                slots = sp.list_slots(plan_name=plan, include_inactive=True)
+                if not slots:
+                    print_colored("\n  (No slots in this plan yet.)", COLORS.YELLOW)
+                else:
+                    last_day = object()
+                    for s in slots:
+                        if s["day_label"] != last_day:
+                            last_day = s["day_label"]
+                            print_colored(f"\n  ── {last_day} ──", COLORS.CYAN, bold=True)
+                        flag = "✓" if s["is_active"] else "⏸"
+                        lbl = s["subject_display"] or s["title"] or "(no subject)"
+                        print(f"    [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
+                              f"{s['session_type']:<9} | {s['syllabus_display']} · {lbl}")
+
+            elif ch == '3':
+                print("\nDay (0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, or 'daily'):")
+                day_raw = input("Day [0=Sun]: ").strip() or "0"
+                try:
+                    dow = sp.parse_day(day_raw)
+                except ValueError as e:
+                    print_colored(f"[!] {e}", COLORS.RED)
+                    continue
+
+                default_start = sp.fmt_time(sp.get_next_start_time(plan, dow))
+                start_in = input(f"Start time HH:MM [{default_start}]: ").strip() or default_start
+                dur_in = input("Duration in minutes [60]: ").strip() or "60"
+                try:
+                    dur_min = int(dur_in)
+                    sp.parse_time_val(start_in)
+                except ValueError as e:
+                    print_colored(f"[!] {e}", COLORS.RED)
+                    continue
+
+                stypes = get_setting("pomodoro_session_types", ["study", "class", "revision", "pretest", "exam", "quiz", "newspaper"])
+                print("Session types:", ", ".join(stypes))
+                stype = input(f"Session type [{stypes[0]}]: ").strip() or stypes[0]
+
+                syllabi = get_syllabi(active_only=True)
+                syllabus_key = None
+                subject_id = None
+                subject_name = None
+                if syllabi:
+                    print("\nSyllabi:")
+                    for i, sy in enumerate(syllabi, 1):
+                        print(f"  {i}. {sy['display_name']} ({sy['syllabus_key']})")
+                    sy_in = input("Pick syllabus # (blank to skip): ").strip()
+                    if sy_in.isdigit() and 1 <= int(sy_in) <= len(syllabi):
+                        syllabus_key = syllabi[int(sy_in) - 1]["syllabus_key"]
+                        conn = get_connection()
+                        cur = conn.cursor(dictionary=True)
+                        cur.execute("""
+                            SELECT s.id, s.name, p.display_name AS paper_name
+                            FROM subjects s
+                            JOIN papers p ON p.paper_key = s.paper
+                            JOIN syllabi sy ON sy.id = p.syllabus_id
+                            WHERE s.active = 1 AND sy.syllabus_key = %s
+                            ORDER BY p.display_order, s.chapter, s.name
+                        """, (syllabus_key,))
+                        subs = cur.fetchall()
+                        cur.close()
+                        conn.close()
+                        if subs:
+                            print("\nSubjects:")
+                            for i, sub in enumerate(subs, 1):
+                                print(f"  {i}. [{sub['paper_name']}] {sub['name']}")
+                            sub_in = input("Pick subject # (blank to skip): ").strip()
+                            if sub_in.isdigit() and 1 <= int(sub_in) <= len(subs):
+                                subject_id = subs[int(sub_in) - 1]["id"]
+                                subject_name = subs[int(sub_in) - 1]["name"]
+
+                title = input("Optional label/title (blank = subject): ").strip() or None
+                task_title = input("Optional default task text (blank to skip): ").strip() or None
+                try:
+                    new_id = sp.add_slot(
+                        duration_min=dur_min,
+                        start_time=start_in,
+                        plan_name=plan,
+                        day_of_week=dow,
+                        title=title,
+                        session_type=stype,
+                        syllabus_key=syllabus_key,
+                        subject_id=subject_id,
+                        subject_name=subject_name,
+                        task_title=task_title,
+                    )
+                    end_s = sp.fmt_time(sp.compute_end_time(start_in, dur_min))
+                    print_colored(f"[✓] Added slot #{new_id}: {start_in}–{end_s} ({dur_min}m)", COLORS.GREEN)
+                except ValueError as e:
+                    print_colored(f"[!] {e}", COLORS.RED)
+
+            elif ch == '4':
+                src_raw = input("Copy FROM day (0=Sun..6=Sat) [0]: ").strip() or "0"
+                dst_raw = input("Copy TO days comma-separated [1,2,3,4,5]: ").strip() or "1,2,3,4,5"
+                ov = input("Overwrite existing slots on target days? (y/N): ").strip().lower() == 'y'
+                try:
+                    src_d = sp.parse_day(src_raw)
+                    dst_ds = [sp.parse_day(x) for x in dst_raw.split(",") if x.strip()]
+                    cnt = sp.copy_day(src_d, dst_ds, plan_name=plan, overwrite=ov)
+                    print_colored(f"[✓] Copied {cnt} slot(s).", COLORS.GREEN)
+                except ValueError as e:
+                    print_colored(f"[!] {e}", COLORS.RED)
+
+            elif ch == '5':
+                sid_in = input("Enter slot ID #: ").strip()
+                if not sid_in.isdigit():
+                    continue
+                sid = int(sid_in)
+                act = input("1. Toggle active/paused   2. Delete   [1]: ").strip() or "1"
+                if act == '2':
+                    if sp.delete_slot(sid):
+                        print_colored(f"[✓] Deleted slot #{sid}.", COLORS.GREEN)
+                    else:
+                        print_colored("[!] Slot not found.", COLORS.RED)
+                else:
+                    sp.toggle_slot(sid)
+                    print_colored(f"[✓] Toggled slot #{sid}.", COLORS.GREEN)
+
+            elif ch == '6':
+                print(f"\n1. Toggle Autoload (currently {'ON' if enabled else 'OFF'})")
+                print(f"2. Switch/create plan (currently '{plan}', available: {', '.join(sp.list_plans())})")
+                sub = input("Choose [1/2]: ").strip()
+                if sub == '1':
+                    set_setting("pomodoro_timetable_enabled", not enabled)
+                    print_colored(f"[✓] Timetable autoload is now {'ON' if not enabled else 'OFF'}.", COLORS.GREEN)
+                elif sub == '2':
+                    new_p = input("Plan name: ").strip()
+                    if new_p:
+                        set_setting("pomodoro_timetable_plan", new_p)
+                        print_colored(f"[✓] Active plan set to '{new_p}'.", COLORS.GREEN)
+
+            elif ch == '7':
+                mode = input(f"1. Full backup → backups/   2. Current plan ('{plan}') → exports/pomodoro/  [1]: ").strip() or "1"
+                target = None if mode == "1" else plan
+                default_path = sp.get_default_export_path(plan_name=target)
+                path = input(f"Save to file [{default_path}]: ").strip() or default_path
+                try:
+                    cnt = sp.export_timetable(path, plan_name=target)
+                    print_colored(f"[✓] Exported {cnt} slot(s) to {path}", COLORS.GREEN)
+                except Exception as e:
+                    print_colored(f"[!] Export failed: {e}", COLORS.RED)
+
+            elif ch == '8':
+                path = input("JSON path (bare name searches exports/pomodoro/ & backups/): ").strip()
+                if not path:
+                    continue
+                replace = input("Replace existing slots in imported plan(s)? (y/N): ").strip().lower() == 'y'
+                try:
+                    res = sp.import_timetable(path, replace=replace)
+                    print_colored(
+                        f"[✓] Imported {res['imported']} slot(s) across {', '.join(res['plans'])} "
+                        f"(skipped {res['skipped']} overlapping).",
+                        COLORS.GREEN,
+                    )
+                except Exception as e:
+                    print_colored(f"[!] Import failed: {e}", COLORS.RED)
+
     def launch_web_server_with_signals():
         global web_server_process
 
@@ -1505,6 +1725,7 @@ def main():
             ("❓ Question Bank", unified_question_menu),
             ("📰 Instapaper", instapaper_menu),
             ("⏱️ Pomodoro Timer", pomodoro_launcher),
+            ("📅 Study Timetable", study_timetable_menu),
             ("📦 Pomodoro Import/Export (CLI)", pomodoro_io_menu),
             ("🔗 Zoom Link Extractor", zoom_extractor_launcher),
         ],

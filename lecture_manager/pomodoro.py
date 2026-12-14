@@ -22,6 +22,7 @@ signal.signal(signal.SIGINT, signal.SIG_IGN)
 print("🚀 LOADING POMODORO MODULE")
 
 from .app_config import get_setting, set_setting
+from . import study_planner as sp
 
 DEFAULT_SESSION_TYPES = [
     "study",
@@ -914,6 +915,29 @@ class PomodoroApp:
         # Hidden progress bars (kept for compatibility, occupy zero pixels)
         self.weekly_bar = ttk.Progressbar(left, mode='determinate')
         self.monthly_bar = ttk.Progressbar(left, mode='determinate')
+
+        # Timetable status bar
+        tt_bar = tk.Frame(tc, bg=PALETTE['card'])
+        tt_bar.grid(row=5, column=0, sticky='ew', pady=(6, 0))
+        self._active_timetable_slot_id = None
+        self.timetable_status_lbl = tk.Label(
+            tt_bar, text="📅 Timetable: checking...",
+            bg=PALETTE['card'], fg=PALETTE['text_muted'],
+            font=('Helvetica Neue', 9), anchor='w'
+        )
+        self.timetable_status_lbl.pack(side='left', fill='x', expand=True, padx=(4, 6))
+        ctk.CTkButton(
+            tt_bar, text="🔄", width=30, height=26, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2',
+            command=lambda: self.sync_timetable_slot(auto=False)
+        ).pack(side='left', padx=2)
+        ctk.CTkButton(
+            tt_bar, text="📅 Timetable", width=105, height=26, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], font=('Helvetica Neue', 11),
+            cursor='hand2', command=self.open_timetable_dialog
+        ).pack(side='left', padx=(2, 0))
 
         # ---------- Session Type (One-Click Pills) ----------
         _, stc = make_card(left, "📌  SESSION TYPE",
@@ -3079,10 +3103,11 @@ class PomodoroApp:
 
         conn = get_connection()
         cursor = conn.cursor()
+        slot_id = getattr(self, "_active_timetable_slot_id", None)
         cursor.execute("""
-            INSERT INTO pomodoro_log (timestamp, phase, duration_min, subject, subject_id, notes, task_id, session_type)
-            VALUES (NOW(), 'work', %s, %s, %s, %s, %s, %s)
-        """, (self.config["work_min"], subject_name, subject_id, notes, task_id, session_type))
+            INSERT INTO pomodoro_log (timestamp, phase, duration_min, subject, subject_id, notes, task_id, session_type, timetable_slot_id)
+            VALUES (NOW(), 'work', %s, %s, %s, %s, %s, %s, %s)
+        """, (self.config["work_min"], subject_name, subject_id, notes, task_id, session_type, slot_id))
         conn.commit()
         cursor.close()
         conn.close()
@@ -3578,6 +3603,7 @@ class PomodoroApp:
     def restore_state_if_any(self):
         state = self.load_state()
         if not state:
+            self.sync_timetable_slot(auto=True)
             return
 
         msg = (f"Resume previous session?\n\n"
@@ -3683,6 +3709,303 @@ class PomodoroApp:
             self.task_var.set('')
             self.current_task_id = None
             self.update_task_combo()
+            self.sync_timetable_slot(auto=True)
+
+    def sync_timetable_slot(self, auto=True):
+        """Sync Pomodoro dropdowns from active Study Timetable slot (never touches notes)."""
+        info = sp.get_current_and_next_slot(work_min=self.config.get("work_min", 25))
+        if not info["enabled"]:
+            self._active_timetable_slot_id = None
+            if hasattr(self, "timetable_status_lbl"):
+                self.timetable_status_lbl.config(text="📅 Timetable: Off (enable in Config or Timetable)")
+            return
+
+        cur = info["current"]
+        nxt = info["next"]
+
+        if cur is None:
+            self._active_timetable_slot_id = None
+            if hasattr(self, "timetable_status_lbl"):
+                if nxt:
+                    lbl = nxt["subject_display"] or nxt["title"] or nxt["session_type"]
+                    self.timetable_status_lbl.config(
+                        text=f"⏳ Next {nxt['start_str']}: {lbl} ({nxt['duration_min']}m)"
+                    )
+                else:
+                    self.timetable_status_lbl.config(text=f"📅 Timetable ({info['plan']}): No more slots today")
+            if auto or not (nxt and info["within_preview"]):
+                return
+            slot = nxt
+        else:
+            slot = cur
+            if hasattr(self, "timetable_status_lbl"):
+                lbl = slot["subject_display"] or slot["title"] or slot["session_type"]
+                self.timetable_status_lbl.config(
+                    text=f"📅 {slot['start_str']}–{slot['end_str']}: {lbl} (~{slot['est_pomodoros']}p)"
+                )
+
+        if auto and (self.timer_running or self.paused):
+            return
+
+        self._apply_timetable_slot(slot)
+
+    def _apply_timetable_slot(self, slot):
+        """Populate session_type, syllabus, subject, and task from slot without touching notes."""
+        self._active_timetable_slot_id = slot["id"]
+
+        stype = (slot.get("session_type") or "").strip()
+        if stype and stype in SESSION_TYPES:
+            self.type_var.set(stype)
+
+        skey = slot.get("syllabus_key")
+        if skey and hasattr(self, "_syllabus_map"):
+            for disp, key in self._syllabus_map.items():
+                if key == skey:
+                    if self.syllabus_var.get() != disp:
+                        self.syllabus_var.set(disp)
+                        self.on_syllabus_change()
+                    break
+
+        sub_name = (slot.get("subject_display") or "").strip()
+        if sub_name and hasattr(self, "_subject_label_to_name"):
+            for lbl, raw_name in self._subject_label_to_name.items():
+                if raw_name and raw_name.strip().lower() == sub_name.lower():
+                    self.subject_var.set(lbl)
+                    self.on_subject_combo_select()
+                    break
+
+        tid = slot.get("task_id")
+        ttitle = (slot.get("task_display") or "").strip().lower()
+        if hasattr(self, "combo_label_to_id"):
+            for lbl, cid in self.combo_label_to_id.items():
+                if (tid and cid == tid) or (ttitle and ttitle in lbl.lower()):
+                    self.task_var.set(lbl)
+                    self.current_task_id = cid
+                    break
+
+    def open_timetable_dialog(self):
+        """Open Study Timetable manager dialog (shared with CLI via study_planner)."""
+        win = ctk.CTkToplevel(self.root)
+        win.title("📅 Study Timetable")
+        win.geometry("760x560")
+        win.configure(fg_color=PALETTE['bg'])
+        win.transient(self.root)
+
+        top = ctk.CTkFrame(win, fg_color=PALETTE['card'], corner_radius=12, border_width=1, border_color=PALETTE['border'])
+        top.pack(fill='x', padx=14, pady=(14, 8))
+
+        enabled_var = tk.BooleanVar(value=sp.is_timetable_enabled())
+        plan_var = tk.StringVar(value=sp.get_active_plan())
+        day_var = tk.StringVar(value=sp.DAY_NAMES[sp.today_dow()])
+
+        def _toggle_enabled():
+            set_setting("pomodoro_timetable_enabled", enabled_var.get())
+            self.sync_timetable_slot(auto=False)
+
+        ctk.CTkSwitch(
+            top, text="Autoload into Pomodoro", variable=enabled_var,
+            command=_toggle_enabled, progress_color=PALETTE['accent'],
+            button_color='white', text_color=PALETTE['text']
+        ).pack(side='left', padx=12, pady=10)
+
+        plans = sp.list_plans()
+        plan_cb = ctk.CTkComboBox(
+            top, values=plans, variable=plan_var, width=140,
+            fg_color=PALETTE['card_hover'], border_color=PALETTE['border'],
+            button_color=PALETTE['accent'], text_color=PALETTE['text'],
+            command=lambda val: (set_setting("pomodoro_timetable_plan", val), _refresh(), self.sync_timetable_slot(auto=False))
+        )
+        plan_cb.pack(side='left', padx=6, pady=10)
+
+        day_opts = ["All Days", "Daily"] + sp.DAY_NAMES
+        day_cb = ctk.CTkComboBox(
+            top, values=day_opts, variable=day_var, width=130,
+            fg_color=PALETTE['card_hover'], border_color=PALETTE['border'],
+            button_color=PALETTE['accent'], text_color=PALETTE['text'],
+            command=lambda _v: _refresh()
+        )
+        day_cb.pack(side='right', padx=12, pady=10)
+
+        # Slot list
+        mid = ctk.CTkFrame(win, fg_color=PALETTE['card'], corner_radius=12, border_width=1, border_color=PALETTE['border'])
+        mid.pack(fill='both', expand=True, padx=14, pady=6)
+
+        listbox = tk.Listbox(
+            mid, bg=PALETTE['card_hover'], fg=PALETTE['text'],
+            selectbackground=PALETTE['accent'], selectforeground='white',
+            relief='flat', borderwidth=0, highlightthickness=0,
+            font=('DejaVu Sans Mono', 10), cursor='hand2'
+        )
+        listbox.pack(fill='both', expand=True, padx=10, pady=10)
+        slot_ids = []
+
+        def _selected_dow():
+            v = day_var.get()
+            if v == "All Days":
+                return "ALL"
+            if v == "Daily":
+                return None
+            return sp.DAY_NAMES.index(v)
+
+        def _refresh():
+            listbox.delete(0, tk.END)
+            slot_ids.clear()
+            dow = _selected_dow()
+            rows = sp.list_slots(plan_name=plan_var.get(), day_of_week=dow, include_inactive=True, work_min=self.config.get("work_min", 25))
+            for s in rows:
+                flag = "✓" if s["is_active"] else "⏸"
+                lbl = s["subject_display"] or s["title"] or "(no subject)"
+                line = f"[{flag}] {s['day_label']:<9} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m ~{s['est_pomodoros']}p) | {s['session_type']:<9} | {s['syllabus_display']} · {lbl}"
+                listbox.insert(tk.END, line)
+                slot_ids.append(s["id"])
+
+        # Quick add bar (uses currently selected Pomodoro session type, syllabus, subject)
+        add_bar = ctk.CTkFrame(win, fg_color=PALETTE['card'], corner_radius=12, border_width=1, border_color=PALETTE['border'])
+        add_bar.pack(fill='x', padx=14, pady=(6, 14))
+
+        start_entry = ctk.CTkEntry(add_bar, width=80, placeholder_text="HH:MM", fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+        start_entry.pack(side='left', padx=(10, 4), pady=10)
+        dur_entry = ctk.CTkEntry(add_bar, width=70, placeholder_text="Mins", fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+        dur_entry.insert(0, "60")
+        dur_entry.pack(side='left', padx=4, pady=10)
+
+        def _prefill_chain():
+            dow = _selected_dow()
+            if dow == "ALL":
+                dow = sp.today_dow()
+            nxt_t = sp.fmt_time(sp.get_next_start_time(plan_var.get(), dow))
+            start_entry.delete(0, tk.END)
+            start_entry.insert(0, nxt_t)
+
+        def _add_from_current():
+            dow = _selected_dow()
+            if dow == "ALL":
+                dow = sp.today_dow()
+            st = start_entry.get().strip() or None
+            try:
+                dur = int(dur_entry.get().strip() or "60")
+                skey = self._syllabus_map.get(self.syllabus_var.get()) if hasattr(self, "_syllabus_map") else None
+                sub_name = self._subject_label_to_name.get(self.subject_var.get()) if hasattr(self, "_subject_label_to_name") else None
+                sp.add_slot(
+                    duration_min=dur,
+                    start_time=st,
+                    plan_name=plan_var.get(),
+                    day_of_week=dow,
+                    session_type=self.type_var.get(),
+                    syllabus_key=skey,
+                    subject_name=sub_name,
+                )
+                _refresh()
+                _prefill_chain()
+                self.sync_timetable_slot(auto=False)
+            except ValueError as e:
+                messagebox.showerror("Timetable", str(e), parent=win)
+
+        def _toggle_sel():
+            sel = listbox.curselection()
+            if not sel:
+                return
+            sp.toggle_slot(slot_ids[sel[0]])
+            _refresh()
+            self.sync_timetable_slot(auto=False)
+
+        def _delete_sel():
+            sel = listbox.curselection()
+            if not sel:
+                return
+            sp.delete_slot(slot_ids[sel[0]])
+            _refresh()
+            _prefill_chain()
+            self.sync_timetable_slot(auto=False)
+
+        def _copy_sun():
+            cnt = sp.copy_day(0, [1, 2, 3, 4, 5], plan_name=plan_var.get(), overwrite=False)
+            _refresh()
+            messagebox.showinfo("Copy Sunday", f"Copied {cnt} slot(s) from Sunday to Mon–Fri.", parent=win)
+
+        ctk.CTkButton(
+            add_bar, text="➕ Add (Use Current Subject)", height=30, corner_radius=8,
+            fg_color=PALETTE['accent'], hover_color=PALETTE['accent_hover'],
+            text_color='white', cursor='hand2', command=_add_from_current
+        ).pack(side='left', padx=6, pady=10)
+        ctk.CTkButton(
+            add_bar, text="⏯", width=36, height=30, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2', command=_toggle_sel
+        ).pack(side='left', padx=2, pady=10)
+        ctk.CTkButton(
+            add_bar, text="🗑", width=36, height=30, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2', command=_delete_sel
+        ).pack(side='left', padx=2, pady=10)
+        def _export_backup():
+            full = messagebox.askyesno(
+                "Export Timetable",
+                "Export FULL backup of all plans?\n\nYes = All plans (Full Backup)\nNo = Current plan only",
+                parent=win,
+            )
+            target = None if full else plan_var.get()
+            default_path = sp.get_default_export_path(plan_name=target)
+            path = filedialog.asksaveasfilename(
+                parent=win, defaultextension=".json",
+                initialdir=os.path.dirname(default_path),
+                initialfile=os.path.basename(default_path),
+                filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+            )
+            if not path:
+                return
+            try:
+                cnt = sp.export_timetable(path, plan_name=target)
+                messagebox.showinfo("Export Complete", f"Exported {cnt} slot(s) to:\n{path}", parent=win)
+            except Exception as e:
+                messagebox.showerror("Export Failed", str(e), parent=win)
+
+        def _import_backup():
+            os.makedirs(sp.EXPORTS_DIR, exist_ok=True)
+            path = filedialog.askopenfilename(
+                parent=win, initialdir=sp.EXPORTS_DIR,
+                filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+            )
+            if not path:
+                return
+            replace = messagebox.askyesno(
+                "Import Mode",
+                "Replace existing slots in matching plan(s)?\n\nYes = Replace\nNo = Merge (skip overlaps)",
+                parent=win,
+            )
+            try:
+                res = sp.import_timetable(path, replace=replace)
+                plan_cb.configure(values=sp.list_plans())
+                _refresh()
+                _prefill_chain()
+                self.sync_timetable_slot(auto=False)
+                messagebox.showinfo(
+                    "Import Complete",
+                    f"Imported {res['imported']} slot(s) into: {', '.join(res['plans'])}\n"
+                    f"Skipped overlapping: {res['skipped']}",
+                    parent=win,
+                )
+            except Exception as e:
+                messagebox.showerror("Import Failed", str(e), parent=win)
+
+        ctk.CTkButton(
+            add_bar, text="📥", width=36, height=30, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2', command=_import_backup
+        ).pack(side='right', padx=(2, 10), pady=10)
+        ctk.CTkButton(
+            add_bar, text="📤", width=36, height=30, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2', command=_export_backup
+        ).pack(side='right', padx=2, pady=10)
+        ctk.CTkButton(
+            add_bar, text="📋 Sun→Fri", width=90, height=30, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2', command=_copy_sun
+        ).pack(side='right', padx=4, pady=10)
+
+        _refresh()
+        _prefill_chain()
 
     def schedule_state_save(self):
         if self.timer_running or self.paused:

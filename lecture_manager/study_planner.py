@@ -1,6 +1,34 @@
 """Shared Study Timetable / Planner core logic (used by both CLI and Pomodoro)."""
 
+import json
+import os
 from datetime import datetime, date, time, timedelta
+
+EXPORTS_DIR = os.path.join("exports", "pomodoro")
+BACKUPS_DIR = "backups"
+
+
+def get_default_export_path(plan_name=None):
+    """Return backups/timetable_full_... for full backup, or exports/pomodoro/... for a single plan."""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    if plan_name is None:
+        os.makedirs(BACKUPS_DIR, exist_ok=True)
+        return os.path.join(BACKUPS_DIR, f"timetable_full_backup_{ts}.json")
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    safe_plan = "".join(c if c.isalnum() or c in "-_" else "_" for c in plan_name)
+    return os.path.join(EXPORTS_DIR, f"timetable_{safe_plan}_{ts}.json")
+
+
+def resolve_import_path(filepath):
+    """If a bare filename is given, search CWD, exports/pomodoro/, then backups/."""
+    if os.path.exists(filepath) or os.path.dirname(filepath):
+        return filepath
+    for folder in (EXPORTS_DIR, BACKUPS_DIR):
+        candidate = os.path.join(folder, filepath)
+        if os.path.exists(candidate):
+            return candidate
+    return filepath
+
 from .db import get_connection
 from .app_config import get_setting
 
@@ -463,3 +491,147 @@ def get_current_and_next_slot(now=None, plan_name=None, preview_minutes=15, work
         "next": next_slot,
         "within_preview": within_preview,
     }
+
+
+def _slot_to_export_dict(s):
+    return {
+        "day": s["day_label"],
+        "specific_date": str(s["specific_date"]) if s.get("specific_date") else None,
+        "start_time": s["start_str"],
+        "duration_min": int(s["duration_min"]),
+        "title": s.get("title"),
+        "session_type": s.get("session_type") or "study",
+        "syllabus_key": s.get("syllabus_key"),
+        "subject_name": s.get("subject_display") or None,
+        "task_title": s.get("task_display") or None,
+        "work_min": s.get("work_min"),
+        "short_break_min": s.get("short_break_min"),
+        "long_break_min": s.get("long_break_min"),
+        "is_active": bool(s.get("is_active", True)),
+    }
+
+
+def export_timetable(filepath, plan_name=None):
+    """
+    Export one plan (if plan_name is given) or a FULL backup of all plans (plan_name=None)
+    to a human-readable JSON file. Returns total exported slot count.
+    """
+    plans_to_export = [plan_name] if plan_name else list_plans()
+    plans_data = {}
+    total = 0
+
+    for pname in plans_to_export:
+        slots = list_slots(plan_name=pname, include_inactive=True)
+        if slots or plan_name:
+            plans_data[pname] = [_slot_to_export_dict(s) for s in slots]
+            total += len(slots)
+
+    payload = {
+        "version": 1,
+        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "backup_type": "single_plan" if plan_name else "full_backup",
+        "active_plan": get_active_plan(),
+        "autoload_enabled": is_timetable_enabled(),
+        "plans": plans_data,
+    }
+    parent = os.path.dirname(filepath)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(filepath, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, ensure_ascii=False)
+    return total
+
+
+def _resolve_subject_id(syllabus_key, subject_name):
+    if not subject_name:
+        return None
+    conn = get_connection()
+    cur = conn.cursor()
+    if syllabus_key:
+        cur.execute("""
+            SELECT s.id FROM subjects s
+            JOIN papers p ON p.paper_key = s.paper
+            JOIN syllabi sy ON sy.id = p.syllabus_id
+            WHERE sy.syllabus_key = %s AND LOWER(s.name) = LOWER(%s)
+            LIMIT 1
+        """, (syllabus_key, subject_name.strip()))
+        row = cur.fetchone()
+        if row:
+            cur.close()
+            conn.close()
+            return row[0]
+    cur.execute("SELECT id FROM subjects WHERE LOWER(name) = LOWER(%s) LIMIT 1", (subject_name.strip(),))
+    row = cur.fetchone()
+    cur.close()
+    conn.close()
+    return row[0] if row else None
+
+
+def import_timetable(filepath, target_plan=None, replace=False):
+    """
+    Import a single-plan or full-backup JSON file into study_timetable.
+    Returns {'imported': int, 'skipped': int, 'plans': list[str]}.
+    """
+    filepath = resolve_import_path(filepath)
+    with open(filepath, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    if "plans" in data and isinstance(data["plans"], dict):
+        plans_map = data["plans"]
+    elif "slots" in data and isinstance(data["slots"], list):
+        pname = target_plan or data.get("plan_name") or "Default"
+        plans_map = {pname: data["slots"]}
+    else:
+        raise ValueError("Invalid timetable JSON: expected 'plans' or 'slots'.")
+
+    if target_plan and len(plans_map) == 1:
+        only_slots = next(iter(plans_map.values()))
+        plans_map = {target_plan: only_slots}
+
+    imported = 0
+    skipped = 0
+    touched_plans = []
+
+    for pname, slot_list in plans_map.items():
+        touched_plans.append(pname)
+        if replace:
+            conn = get_connection()
+            cur = conn.cursor()
+            cur.execute("DELETE FROM study_timetable WHERE plan_name = %s", (pname,))
+            conn.commit()
+            cur.close()
+            conn.close()
+
+        for item in slot_list:
+            spec_date = item.get("specific_date") or None
+            dow = None if spec_date else parse_day(item.get("day"))
+            st = item.get("start_time") or None
+            dur = int(item.get("duration_min", 60))
+            skey = item.get("syllabus_key") or None
+            sub_name = item.get("subject_name") or None
+            sub_id = _resolve_subject_id(skey, sub_name)
+
+            try:
+                add_slot(
+                    duration_min=dur,
+                    start_time=st,
+                    plan_name=pname,
+                    day_of_week=dow,
+                    specific_date=spec_date,
+                    title=item.get("title"),
+                    session_type=item.get("session_type") or "study",
+                    syllabus_key=skey,
+                    subject_id=sub_id,
+                    subject_name=sub_name,
+                    task_title=item.get("task_title"),
+                    work_min=item.get("work_min"),
+                    short_break_min=item.get("short_break_min"),
+                    long_break_min=item.get("long_break_min"),
+                    is_active=item.get("is_active", True),
+                    allow_overlap=False,
+                )
+                imported += 1
+            except ValueError:
+                skipped += 1
+
+    return {"imported": imported, "skipped": skipped, "plans": touched_plans}
