@@ -812,10 +812,18 @@ class PomodoroApp:
                                          length=200, mode='determinate',
                                          maximum=self.config["daily_goal"])
         self.daily_bar.pack(side='left', padx=(0, 8), fill='x', expand=True)
-        ttk.Button(daily, text="📊", style='Ghost.TButton',
-                   command=self.show_today_summary).pack(side='left', padx=2)
-        ttk.Button(daily, text="📈", style='Ghost.TButton',
-                   command=self.show_overall_stats).pack(side='left', padx=2)
+        ctk.CTkButton(
+            daily, text="📊", width=34, height=28, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2',
+            command=self.show_today_summary
+        ).pack(side='left', padx=2)
+        ctk.CTkButton(
+            daily, text="📈", width=34, height=28, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2',
+            command=self.show_overall_stats
+        ).pack(side='left', padx=2)
 
         # Inline stats strip (streak + week bar + month bar)
         stats = tk.Frame(tc, bg=PALETTE['card'])
@@ -978,13 +986,18 @@ class PomodoroApp:
 
         add = tk.Frame(tlc, bg=PALETTE['card'])
         add.grid(row=0, column=0, sticky='ew', pady=(0, 6))
-        self.task_entry = ttk.Entry(add)
-        self.task_entry.pack(side='left', fill='x', expand=True, padx=(0, 4))
+        self.task_entry = ctk.CTkEntry(
+            add, placeholder_text="Add a task...", height=32, corner_radius=8,
+            fg_color=PALETTE['card_hover'], border_color=PALETTE['border'],
+            border_width=1, text_color=PALETTE['text'],
+            placeholder_text_color=PALETTE['text_muted']
+        )
+        self.task_entry.pack(side='left', fill='x', expand=True, padx=(0, 6))
         self.task_entry.bind('<Return>', lambda e: self.add_task())
 
         # Global shortcuts (ignored when typing in Entry/Text)
         def _on_space(e):
-            if isinstance(e.widget, (tk.Entry, ttk.Entry, tk.Text, scrolledtext.ScrolledText, ttk.Spinbox)):
+            if e.widget.winfo_class() in ('Entry', 'TEntry', 'Text', 'Spinbox', 'TSpinbox'):
                 return
             if self.timer_running and not self.paused:
                 self.pause_timer()
@@ -995,10 +1008,18 @@ class PomodoroApp:
         self.root.bind('<space>', _on_space)
         self.root.bind('<Control-r>', lambda e: self.reset_timer())
         self.root.bind('<Control-s>', lambda e: self.show_overall_stats())
-        ttk.Button(add, text="➕", style='Ghost.TButton',
-                   command=self.add_task).pack(side='left', padx=2)
-        ttk.Button(add, text="📋", style='Ghost.TButton',
-                   command=self.bulk_add_tasks).pack(side='left', padx=2)
+        ctk.CTkButton(
+            add, text="➕", width=34, height=32, corner_radius=8,
+            fg_color=PALETTE['accent'], hover_color=PALETTE['accent_hover'],
+            text_color='white', cursor='hand2',
+            command=self.add_task
+        ).pack(side='left', padx=2)
+        ctk.CTkButton(
+            add, text="📋", width=34, height=32, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2',
+            command=self.bulk_add_tasks
+        ).pack(side='left', padx=2)
 
         pri = tk.Frame(tlc, bg=PALETTE['card'])
         pri.grid(row=1, column=0, sticky='ew', pady=(0, 6))
@@ -1040,13 +1061,22 @@ class PomodoroApp:
             ("🔢", self.set_priority),
             ("🧹", self.clear_all_tasks),
         ]:
-            ttk.Button(btns, text=txt, width=3, style='Ghost.TButton',
-                       command=cmd).pack(side='left', padx=2)
+            ctk.CTkButton(
+                btns, text=txt, width=36, height=30, corner_radius=8,
+                fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+                text_color=PALETTE['text'], cursor='hand2',
+                command=cmd
+            ).pack(side='left', padx=2)
         self.show_completed_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(btns, text="Show done",
-                        variable=self.show_completed_var,
-                        command=self.refresh_task_list).pack(side='right',
-                                                             padx=4)
+        ctk.CTkCheckBox(
+            btns, text="Show done",
+            variable=self.show_completed_var,
+            command=self.refresh_task_list,
+            checkbox_width=18, checkbox_height=18, corner_radius=5,
+            fg_color=PALETTE['accent'], hover_color=PALETTE['accent_hover'],
+            border_color=PALETTE['border'], text_color=PALETTE['text_muted'],
+            font=('Helvetica Neue', 11)
+        ).pack(side='right', padx=4)
 
         # ---------- Study Log ----------
         _, lc = make_card(right, "📜  STUDY LOG",
@@ -1059,8 +1089,12 @@ class PomodoroApp:
         tk.Label(head, text="Double-click an entry to edit",
                  bg=PALETTE['card'], fg=PALETTE['text_muted'],
                  font=('Helvetica Neue', 8)).pack(side='left')
-        ttk.Button(head, text="✏️ Edit Entry", style='Ghost.TButton',
-                   command=self.open_edit_log_dialog).pack(side='right')
+        ctk.CTkButton(
+            head, text="✏️ Edit Entry", width=100, height=28, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], font=('Helvetica Neue', 11),
+            cursor='hand2', command=self.open_edit_log_dialog
+        ).pack(side='right')
 
         self.log_text = scrolledtext.ScrolledText(
             lc, height=8, wrap='word', state='disabled',
@@ -1068,6 +1102,29 @@ class PomodoroApp:
             relief='flat', borderwidth=0, padx=8, pady=6, cursor='hand2')
         self.log_text.grid(row=1, column=0, sticky='nsew')
         self.log_text.bind('<Double-Button-1>', self._on_log_double_click)
+
+        self._apply_hand_cursors(self.root)
+
+    def _apply_hand_cursors(self, root_widget):
+        """Show hand pointer on all clickable buttons, dropdowns, checkboxes, and lists."""
+        interactive_types = (
+            ttk.Button, tk.Button, ttk.Checkbutton,
+            ttk.Combobox, ttk.Spinbox, tk.Listbox,
+            ctk.CTkButton, ctk.CTkCheckBox, ctk.CTkComboBox,
+            ctk.CTkOptionMenu, ctk.CTkSwitch, ctk.CTkSegmentedButton,
+        )
+
+        def _walk(w, force=False):
+            is_interactive = force or isinstance(w, interactive_types)
+            if is_interactive:
+                try:
+                    w.configure(cursor='hand2')
+                except Exception:
+                    pass
+            for child in w.winfo_children():
+                _walk(child, force=is_interactive)
+
+        _walk(root_widget, force=False)
 
     # ---------- TASK MANAGEMENT (unchanged from original) ----------
     def load_tasks(self):
