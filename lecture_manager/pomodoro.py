@@ -3689,6 +3689,7 @@ class PomodoroApp:
             self.start_btn.configure(state=tk.NORMAL)
             self.pause_btn.configure(state=tk.NORMAL, text="▶  Resume")
 
+            self.sync_timetable_slot(auto=True)
             messagebox.showinfo("Restored", "Session restored. Click Start to resume.")
         else:
             # User declines – clear old state and reset cycles to today's count
