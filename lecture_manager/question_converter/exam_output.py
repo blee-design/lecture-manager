@@ -1171,7 +1171,19 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
             m_left += f' &nbsp;|&nbsp; Date: {escape(s_date_line)}'
         if include_answers:
             m_left += ' &nbsp;|&nbsp; <em>With Answers</em>'
-        m_right = f'Time: {int(time_minutes)} Mins.' if time_minutes else ''
+        if time_minutes:
+            _t = int(time_minutes)
+            if _t <= 60:
+                m_right = f'Time: {_t} Min{"s" if _t != 1 else ""}.'
+            else:
+                _hrs, _rem = divmod(_t, 60)
+                _hr_txt = f'{_hrs} Hour{"s" if _hrs != 1 else ""}'
+                m_right = (
+                    f'Time: {_hr_txt} {_rem} Min{"s" if _rem != 1 else ""}.'
+                    if _rem else f'Time: {_hr_txt}'
+                )
+        else:
+            m_right = ''
 
         cls = 'exam-header exam-page-break' if page_break else 'exam-header'
         lvl_div = f'<div class="level-line">{escape(s_lvl_line)}</div>' if s_lvl_line else ''
