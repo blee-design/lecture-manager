@@ -18,7 +18,7 @@ TABLE_NAME = 'youtube_lectures'
 #  Users never touch this. It runs on startup and skips itself
 #  when the DB is already current.
 # =============================================================
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # Populated below, after the migration functions are defined.
 MIGRATIONS = []
@@ -1888,7 +1888,37 @@ def _v8_study_timetable(cursor):
 MIGRATIONS.append((5, "chapter_to_topic", _v5_chapter_to_topic))
 MIGRATIONS.append((6, "youtube_synced_title", _v6_youtube_synced_title))
 MIGRATIONS.append((7, "sim_brand_varchar", _v7_sim_brand_varchar))
+def _v9_timetable_syllabus_fields(cursor):
+    """v9 — add paper, syllabus_code, and chapter columns to study_timetable."""
+    cols = {
+        "paper_key": "VARCHAR(50) NULL",
+        "paper_name": "VARCHAR(255) NULL",
+        "syllabus_code": "VARCHAR(30) NULL",
+        "chapter_id": "INT NULL",
+        "chapter_name": "VARCHAR(255) NULL",
+    }
+    for col, definition in cols.items():
+        cursor.execute(f"SHOW COLUMNS FROM study_timetable LIKE '{col}'")
+        if not cursor.fetchone():
+            cursor.execute(f"ALTER TABLE study_timetable ADD COLUMN {col} {definition}")
+    try:
+        cursor.execute("""
+            SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'study_timetable'
+              AND COLUMN_NAME = 'chapter_id' AND REFERENCED_TABLE_NAME = 'chapters'
+        """)
+        if not cursor.fetchone():
+            cursor.execute(
+                "ALTER TABLE study_timetable ADD FOREIGN KEY (chapter_id) "
+                "REFERENCES chapters(id) ON DELETE SET NULL"
+            )
+    except Exception:
+        pass
+    print_colored("[✓] Added syllabus code & chapter columns to study_timetable.", COLORS.GREEN)
+
+
 MIGRATIONS.append((8, "study_timetable", _v8_study_timetable))
+MIGRATIONS.append((9, "timetable_syllabus_fields", _v9_timetable_syllabus_fields))
 
 def ensure_subjects_populated():
     from .syllabus_config import is_configured

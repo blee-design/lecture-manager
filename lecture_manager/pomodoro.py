@@ -3740,8 +3740,9 @@ class PomodoroApp:
             slot = cur
             if hasattr(self, "timetable_status_lbl"):
                 lbl = slot["subject_display"] or slot["title"] or slot["session_type"]
+                code_part = f" [{slot['syllabus_code']}]" if slot.get("syllabus_code") else ""
                 self.timetable_status_lbl.config(
-                    text=f"📅 {slot['start_str']}–{slot['end_str']}: {lbl} (~{slot['est_pomodoros']}p)"
+                    text=f"📅 {slot['start_str']}–{slot['end_str']}: {lbl}{code_part} (~{slot['est_pomodoros']}p)"
                 )
 
         if auto and (self.timer_running or self.paused):
@@ -3776,9 +3777,11 @@ class PomodoroApp:
 
         tid = slot.get("task_id")
         ttitle = (slot.get("task_display") or "").strip().lower()
+        scode = (slot.get("syllabus_code") or "").strip().lower()
         if hasattr(self, "combo_label_to_id"):
             for lbl, cid in self.combo_label_to_id.items():
-                if (tid and cid == tid) or (ttitle and ttitle in lbl.lower()):
+                low = lbl.lower()
+                if (tid and cid == tid) or (ttitle and ttitle in low) or (scode and scode in low):
                     self.task_var.set(lbl)
                     self.current_task_id = cid
                     break

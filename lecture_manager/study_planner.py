@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from datetime import datetime, date, time, timedelta
 
 EXPORTS_DIR = os.path.join("exports", "pomodoro")
@@ -200,6 +201,7 @@ def _enrich_slot(row, work_min=25):
     row["est_pomodoros"] = max(1, round(int(row["duration_min"]) / w))
     row["subject_display"] = row.get("db_subject_name") or row.get("subject_name") or ""
     row["syllabus_display"] = row.get("syllabus_display") or row.get("syllabus_key") or ""
+    row["chapter_display"] = row.get("db_chapter_name") or row.get("chapter_name") or ""
     row["task_display"] = row.get("db_task_text") or row.get("task_title") or ""
     return row
 
@@ -228,10 +230,12 @@ def list_slots(plan_name=None, day_of_week="ALL", include_inactive=False, work_m
         SELECT t.*,
                sy.display_name AS syllabus_display,
                sub.name AS db_subject_name,
+               ch.name AS db_chapter_name,
                tk.task_text AS db_task_text
         FROM study_timetable t
         LEFT JOIN syllabi sy ON sy.syllabus_key = t.syllabus_key
         LEFT JOIN subjects sub ON sub.id = t.subject_id
+        LEFT JOIN chapters ch ON ch.id = t.chapter_id
         LEFT JOIN pomodoro_tasks tk ON tk.id = t.task_id
         {where_sql}
         ORDER BY
@@ -248,6 +252,97 @@ def list_slots(plan_name=None, day_of_week="ALL", include_inactive=False, work_m
     return rows
 
 
+def resolve_syllabus_code(syllabus_key, code_input, paper_key=None):
+    """
+    Resolve a syllabus code like '01.04' or 'P1-01.04' (with optional paper_key)
+    into {paper_key, paper_name, syllabus_code, subject_id, subject_name, chapter_id, chapter_name}.
+    """
+    if not syllabus_key or not code_input:
+        return {}
+    raw = str(code_input).strip()
+    paper_hint = None
+
+    m_pref = re.match(r'^(P(\d+)|Pretest)[-_:\s]+(.+)$', raw, re.IGNORECASE)
+    if m_pref:
+        if m_pref.group(2):
+            paper_hint = int(m_pref.group(2))
+        else:
+            paper_hint = "pretest"
+        raw = m_pref.group(3).strip()
+
+    m_code = re.match(r'^(\d{1,2})(?:\.(\d{1,2}))?$', raw)
+    if not m_code:
+        return {}
+    subj_code = m_code.group(1).zfill(2)
+    chap_code = m_code.group(2).zfill(2) if m_code.group(2) else None
+    norm_code = f"{subj_code}.{chap_code}" if chap_code else subj_code
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+
+    if not paper_key and paper_hint is not None:
+        cur.execute("""
+            SELECT p.paper_key FROM papers p
+            JOIN syllabi sy ON sy.id = p.syllabus_id
+            WHERE sy.syllabus_key = %s AND p.active = 1
+            ORDER BY p.display_order, p.display_name
+        """, (syllabus_key,))
+        p_rows = cur.fetchall()
+        if paper_hint == "pretest":
+            for pr in p_rows:
+                if "pretest" in pr["paper_key"].lower():
+                    paper_key = pr["paper_key"]
+                    break
+        elif isinstance(paper_hint, int):
+            non_pre = [pr["paper_key"] for pr in p_rows if "pretest" not in pr["paper_key"].lower()]
+            if 1 <= paper_hint <= len(non_pre):
+                paper_key = non_pre[paper_hint - 1]
+
+    where = ["sy.syllabus_key = %s", "s.active = 1", "s.chapter = %s"]
+    params = [syllabus_key, subj_code]
+    if paper_key:
+        where.append("p.paper_key = %s")
+        params.append(paper_key)
+
+    if chap_code:
+        cur.execute(f"""
+            SELECT p.paper_key, p.display_name AS paper_name,
+                   s.id AS subject_id, s.name AS subject_name,
+                   c.id AS chapter_id, c.name AS chapter_name
+            FROM chapters c
+            JOIN subjects s ON s.id = c.subject_id
+            JOIN papers p ON p.paper_key = s.paper
+            JOIN syllabi sy ON sy.id = p.syllabus_id
+            WHERE {' AND '.join(where)} AND c.chapter_code = %s AND c.active = 1
+            ORDER BY p.display_order LIMIT 1
+        """, tuple(params + [chap_code]))
+        row = cur.fetchone()
+        if row:
+            cur.close()
+            conn.close()
+            row["syllabus_code"] = norm_code
+            return row
+
+    cur.execute(f"""
+        SELECT p.paper_key, p.display_name AS paper_name,
+               s.id AS subject_id, s.name AS subject_name
+        FROM subjects s
+        JOIN papers p ON p.paper_key = s.paper
+        JOIN syllabi sy ON sy.id = p.syllabus_id
+        WHERE {' AND '.join(where)}
+        ORDER BY p.display_order LIMIT 1
+    """, tuple(params))
+    row = cur.fetchone()
+    cur.close()
+    conn.close()
+    if row:
+        row["syllabus_code"] = norm_code
+        row["chapter_id"] = None
+        row["chapter_name"] = None
+        return row
+    return {}
+
+
 def add_slot(
     duration_min,
     start_time=None,
@@ -257,8 +352,13 @@ def add_slot(
     title=None,
     session_type="study",
     syllabus_key=None,
+    paper_key=None,
+    paper_name=None,
+    syllabus_code=None,
     subject_id=None,
     subject_name=None,
+    chapter_id=None,
+    chapter_name=None,
     task_id=None,
     task_title=None,
     work_min=None,
@@ -267,7 +367,18 @@ def add_slot(
     is_active=True,
     allow_overlap=False,
 ):
-    """Add a timetable slot. If start_time is None, chains from the previous slot's end_time."""
+    """Add a timetable slot. Auto-resolves paper/subject/chapter if syllabus_code is given."""
+    if syllabus_key and syllabus_code:
+        resolved = resolve_syllabus_code(syllabus_key, syllabus_code, paper_key=paper_key)
+        if resolved:
+            paper_key = paper_key or resolved.get("paper_key")
+            paper_name = paper_name or resolved.get("paper_name")
+            syllabus_code = resolved.get("syllabus_code") or syllabus_code
+            subject_id = subject_id or resolved.get("subject_id")
+            subject_name = subject_name or resolved.get("subject_name")
+            chapter_id = chapter_id or resolved.get("chapter_id")
+            chapter_name = chapter_name or resolved.get("chapter_name")
+
     if start_time is None:
         st = get_next_start_time(plan_name, day_of_week, specific_date)
     else:
@@ -290,14 +401,16 @@ def add_slot(
         INSERT INTO study_timetable (
             plan_name, title, day_of_week, specific_date,
             start_time, duration_min, end_time,
-            session_type, syllabus_key, subject_id, subject_name,
+            session_type, syllabus_key, paper_key, paper_name, syllabus_code,
+            subject_id, subject_name, chapter_id, chapter_name,
             task_id, task_title, work_min, short_break_min, long_break_min,
             is_active
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (
         plan_name or "Default", title, day_of_week, specific_date,
         st.strftime("%H:%M:%S"), dur, et.strftime("%H:%M:%S"),
-        session_type or "study", syllabus_key, subject_id, subject_name,
+        session_type or "study", syllabus_key, paper_key, paper_name, syllabus_code,
+        subject_id, subject_name, chapter_id, chapter_name,
         task_id, task_title, work_min, short_break_min, long_break_min,
         bool(is_active),
     ))
@@ -443,6 +556,7 @@ def get_current_and_next_slot(now=None, plan_name=None, preview_minutes=15, work
         SELECT t.*,
                sy.display_name AS syllabus_display,
                sub.name AS db_subject_name,
+               ch.name AS db_chapter_name,
                tk.task_text AS db_task_text,
                CASE
                    WHEN t.specific_date = %s THEN 1
@@ -452,6 +566,7 @@ def get_current_and_next_slot(now=None, plan_name=None, preview_minutes=15, work
         FROM study_timetable t
         LEFT JOIN syllabi sy ON sy.syllabus_key = t.syllabus_key
         LEFT JOIN subjects sub ON sub.id = t.subject_id
+        LEFT JOIN chapters ch ON ch.id = t.chapter_id
         LEFT JOIN pomodoro_tasks tk ON tk.id = t.task_id
         WHERE t.plan_name = %s
           AND t.is_active = 1
@@ -502,7 +617,11 @@ def _slot_to_export_dict(s):
         "title": s.get("title"),
         "session_type": s.get("session_type") or "study",
         "syllabus_key": s.get("syllabus_key"),
+        "paper_key": s.get("paper_key"),
+        "paper_name": s.get("paper_name"),
+        "syllabus_code": s.get("syllabus_code"),
         "subject_name": s.get("subject_display") or None,
+        "chapter_name": s.get("chapter_display") or None,
         "task_title": s.get("task_display") or None,
         "work_min": s.get("work_min"),
         "short_break_min": s.get("short_break_min"),
@@ -621,8 +740,12 @@ def import_timetable(filepath, target_plan=None, replace=False):
                     title=item.get("title"),
                     session_type=item.get("session_type") or "study",
                     syllabus_key=skey,
+                    paper_key=item.get("paper_key"),
+                    paper_name=item.get("paper_name"),
+                    syllabus_code=item.get("syllabus_code"),
                     subject_id=sub_id,
                     subject_name=sub_name,
+                    chapter_name=item.get("chapter_name"),
                     task_title=item.get("task_title"),
                     work_min=item.get("work_min"),
                     short_break_min=item.get("short_break_min"),

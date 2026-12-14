@@ -1505,7 +1505,19 @@ def main():
                     sy_in = input("Pick syllabus # (blank to skip): ").strip()
                     if sy_in.isdigit() and 1 <= int(sy_in) <= len(syllabi):
                         syllabus_key = syllabi[int(sy_in) - 1]["syllabus_key"]
-                        conn = get_connection()
+                        code_in = input("Syllabus code (e.g. P1-01.04 or 01.04, blank to pick manually): ").strip()
+                        resolved = sp.resolve_syllabus_code(syllabus_key, code_in) if code_in else {}
+                        if resolved:
+                            print_colored(
+                                f"  [✓] Resolved: {resolved.get('paper_name', '')} · "
+                                f"{resolved.get('subject_name', '')} "
+                                f"[{resolved.get('syllabus_code', '')} {resolved.get('chapter_name') or ''}]",
+                                COLORS.GREEN,
+                            )
+                            subject_id = resolved.get("subject_id")
+                            subject_name = resolved.get("subject_name")
+                        else:
+                            conn = get_connection()
                         cur = conn.cursor(dictionary=True)
                         cur.execute("""
                             SELECT s.id, s.name, p.display_name AS paper_name
