@@ -1123,33 +1123,14 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
                 seen.append(s)
         return seen
 
-    insts = _uniq_nonempty(q.get('institution') for q in questions)
-    abbrs = _uniq_nonempty(q.get('institution_abbr') for q in questions)
-    levels = _uniq_nonempty(q.get('level') for q in questions)
-    aliases = _uniq_nonempty(q.get('alias') for q in questions)
-    papers = _uniq_nonempty(q.get('paper') for q in questions)
     dates = _uniq_nonempty((q.get('date') or q.get('question_date')) for q in questions)
     multi_date = len(dates) > 1
+    user_full_marks = full_marks
 
-    inst_title = insts[0] if len(insts) == 1 else (" / ".join(insts) if insts else "Question Paper")
-    if len(abbrs) == 1 and abbrs[0] not in inst_title:
-        inst_title = f"{inst_title} ({abbrs[0]})"
-
-    level_parts = []
-    if levels:
-        level_parts.append(f"Level {', '.join(levels)}")
-    if aliases:
-        level_parts.append(" / ".join(aliases))
-    level_line = " — ".join(level_parts)
-
-    paper_titles = [paper_display_map.get(pk, pk) for pk in papers]
-    paper_line = " | ".join(paper_titles) if paper_titles else ""
-    date_line = dates[0] if len(dates) == 1 else ""
-
-    if full_marks is None:
+    def _calc_full_marks(qs_sub):
         total_m = 0.0
         has_marks = False
-        for q in questions:
+        for q in qs_sub:
             m = q.get('marks')
             if m is not None and str(m).strip() != '':
                 try:
@@ -1158,9 +1139,58 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
                 except (TypeError, ValueError):
                     pass
         if has_marks:
-            full_marks = int(total_m) if total_m.is_integer() else round(total_m, 2)
-        else:
-            full_marks = len(questions)
+            return int(total_m) if total_m.is_integer() else round(total_m, 2)
+        return len(qs_sub)
+
+    def _build_exam_header(qs_sub, d_override=None, page_break=False):
+        s_insts = _uniq_nonempty(q.get('institution') for q in qs_sub)
+        s_abbrs = _uniq_nonempty(q.get('institution_abbr') for q in qs_sub)
+        s_levels = _uniq_nonempty(q.get('level') for q in qs_sub)
+        s_aliases = _uniq_nonempty(q.get('alias') for q in qs_sub)
+        s_papers = _uniq_nonempty(q.get('paper') for q in qs_sub)
+        s_dates = _uniq_nonempty((q.get('date') or q.get('question_date')) for q in qs_sub)
+
+        s_inst = s_insts[0] if len(s_insts) == 1 else (" / ".join(s_insts) if s_insts else "Question Paper")
+        if len(s_abbrs) == 1 and s_abbrs[0] not in s_inst:
+            s_inst = f"{s_inst} ({s_abbrs[0]})"
+
+        s_lvl_parts = []
+        if s_levels:
+            s_lvl_parts.append(f"Level {', '.join(s_levels)}")
+        if s_aliases:
+            s_lvl_parts.append(" / ".join(s_aliases))
+        s_lvl_line = " — ".join(s_lvl_parts)
+
+        s_paper_titles = [paper_display_map.get(pk, pk) for pk in s_papers]
+        s_paper_line = " | ".join(s_paper_titles) if s_paper_titles else ""
+        s_date_line = d_override if d_override is not None else (s_dates[0] if len(s_dates) == 1 else "")
+        s_fm = user_full_marks if (not multi_date and user_full_marks is not None) else _calc_full_marks(qs_sub)
+
+        m_left = f'Full Marks: {escape(str(s_fm))}'
+        if s_date_line and s_date_line != '(No Date)':
+            m_left += f' &nbsp;|&nbsp; Date: {escape(s_date_line)}'
+        if include_answers:
+            m_left += ' &nbsp;|&nbsp; <em>With Answers</em>'
+        m_right = f'Time: {int(time_minutes)} Mins.' if time_minutes else ''
+
+        cls = 'exam-header exam-page-break' if page_break else 'exam-header'
+        lvl_div = f'<div class="level-line">{escape(s_lvl_line)}</div>' if s_lvl_line else ''
+        paper_div = f'<div class="paper-line">{escape(s_paper_line)}</div>' if s_paper_line else ''
+        return (
+            f'<div class="{cls}">'
+            f'  <div class="inst-name">{escape(s_inst)}</div>'
+            f'  {lvl_div}'
+            f'  {paper_div}'
+            f'  <div class="meta-bar">'
+            f'    <span>{m_left}</span>'
+            f'    <span>{escape(m_right)}</span>'
+            f'  </div>'
+            f'</div>'
+        )
+
+    insts = _uniq_nonempty(q.get('institution') for q in questions)
+    inst_title = insts[0] if len(insts) == 1 else (" / ".join(insts) if insts else "Question Paper")
+    full_marks = user_full_marks if user_full_marks is not None else _calc_full_marks(questions)
 
     # Group by (Date when multi-date) -> Group -> Subject -> Chapter while preserving natural order
     grouped = OrderedDict()
@@ -1187,12 +1217,146 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
 
     passage_cache = {}
 
+    _LATEX_SYMBOLS = {
+        'sum': '&Sigma;', 'prod': '&Pi;', 'int': '&int;',
+        'times': '&times;', 'div': '&divide;', 'pm': '&plusmn;', 'mp': '&#8723;',
+        'cdot': '&middot;', 'ast': '*',
+        'leq': '&le;', 'le': '&le;', 'geq': '&ge;', 'ge': '&ge;',
+        'neq': '&ne;', 'ne': '&ne;', 'approx': '&approx;', 'equiv': '&equiv;',
+        'infty': '&infin;', 'propto': '&prop;',
+        'rightarrow': '&rarr;', 'to': '&rarr;', 'leftarrow': '&larr;',
+        'Rightarrow': '&rArr;', 'leftrightarrow': '&harr;',
+        'alpha': '&alpha;', 'beta': '&beta;', 'gamma': '&gamma;', 'delta': '&delta;',
+        'Delta': '&Delta;', 'epsilon': '&epsilon;', 'theta': '&theta;',
+        'lambda': '&lambda;', 'mu': '&mu;', 'pi': '&pi;', 'rho': '&rho;',
+        'sigma': '&sigma;', 'Sigma': '&Sigma;', 'phi': '&phi;', 'omega': '&omega;',
+        'Omega': '&Omega;',
+        'degree': '&deg;', 'circ': '&deg;',
+        'percent': '%', 'quad': '&emsp;', 'qquad': '&emsp;&emsp;',
+        ' ': '&nbsp;', ',': '&thinsp;', ';': '&nbsp;',
+    }
+
+    def _read_braced(s, pos):
+        if pos >= len(s):
+            return '', pos
+        if s[pos] == '{':
+            depth = 0
+            start = pos + 1
+            i = pos
+            while i < len(s):
+                if s[i] == '{':
+                    depth += 1
+                elif s[i] == '}':
+                    depth -= 1
+                    if depth == 0:
+                        return s[start:i], i + 1
+                i += 1
+            return s[start:], len(s)
+        if s[pos] == '\\':
+            m = re.match(r'\\[A-Za-z]+', s[pos:])
+            if m:
+                return m.group(0), pos + len(m.group(0))
+        return s[pos], pos + 1
+
+    def _latex_to_html(expr):
+        out = []
+        i = 0
+        n = len(expr)
+        while i < n:
+            ch = expr[i]
+            if ch == '\\':
+                m = re.match(r'\\([A-Za-z]+|[^A-Za-z\s])', expr[i:])
+                if not m:
+                    i += 1
+                    continue
+                cmd = m.group(1)
+                i += len(m.group(0))
+                if cmd == 'frac':
+                    num, i = _read_braced(expr, i)
+                    den, i = _read_braced(expr, i)
+                    out.append(
+                        f'<span class="math-frac">'
+                        f'<span class="frac-num">{_latex_to_html(num)}</span>'
+                        f'<span class="frac-den">{_latex_to_html(den)}</span>'
+                        f'</span>'
+                    )
+                elif cmd == 'sqrt':
+                    rad, i = _read_braced(expr, i)
+                    out.append(f'&radic;<span class="math-sqrt">{_latex_to_html(rad)}</span>')
+                elif cmd in ('bar', 'overline'):
+                    arg, i = _read_braced(expr, i)
+                    out.append(f'<span class="math-bar">{_latex_to_html(arg)}</span>')
+                elif cmd == 'hat':
+                    arg, i = _read_braced(expr, i)
+                    out.append(f'{_latex_to_html(arg)}&#770;')
+                elif cmd in ('text', 'textrm', 'mathrm'):
+                    arg, i = _read_braced(expr, i)
+                    out.append(f'<span class="math-rm">{escape(arg)}</span>')
+                elif cmd in ('mathbf', 'textbf', 'boldsymbol'):
+                    arg, i = _read_braced(expr, i)
+                    out.append(f'<strong>{_latex_to_html(arg)}</strong>')
+                elif cmd in ('left', 'right'):
+                    continue
+                elif cmd in ('%', '$', '&', '#', '_', '{', '}'):
+                    out.append(escape(cmd))
+                elif cmd in _LATEX_SYMBOLS:
+                    out.append(_LATEX_SYMBOLS[cmd])
+                else:
+                    out.append(escape(cmd))
+            elif ch == '^':
+                arg, i = _read_braced(expr, i + 1)
+                out.append(f'<sup>{_latex_to_html(arg)}</sup>')
+            elif ch == '_':
+                arg, i = _read_braced(expr, i + 1)
+                out.append(f'<sub>{_latex_to_html(arg)}</sub>')
+            elif ch in ('{', '}'):
+                i += 1
+            elif ch.isalpha():
+                j = i
+                while j < n and expr[j].isalpha():
+                    j += 1
+                out.append(f'<i>{escape(expr[i:j])}</i>')
+                i = j
+            elif ch in ('+', '-', '='):
+                out.append(f' {escape(ch)} ' if out and not str(out[-1]).endswith(' ') else f'{escape(ch)} ')
+                i += 1
+            elif ch in ('<', '>'):
+                out.append(f' {escape(ch)} ')
+                i += 1
+            else:
+                out.append(escape(ch))
+                i += 1
+        return re.sub(r'\s{2,}', ' ', ''.join(out)).strip()
+
+    def _render_math_in_html(html_str):
+        if not html_str or ('$' not in html_str and '\\(' not in html_str and '\\[' not in html_str):
+            return html_str
+        html_str = re.sub(
+            r'\$\$(.+?)\$\$|\\\[(.+?)\\\]',
+            lambda m: f'<div class="math-display">{_latex_to_html((m.group(1) or m.group(2)).strip())}</div>',
+            html_str,
+            flags=re.DOTALL,
+        )
+        html_str = re.sub(
+            r'\\\((.+?)\\\)',
+            lambda m: f'<span class="math-inline">{_latex_to_html(m.group(1).strip())}</span>',
+            html_str,
+            flags=re.DOTALL,
+        )
+        html_str = re.sub(
+            r'(?<!\\)\$(?!\s)([^\n$<>]+?)(?<!\s)\$',
+            lambda m: f'<span class="math-inline">{_latex_to_html(m.group(1).strip())}</span>',
+            html_str,
+        )
+        return html_str
+
     def _rich_html(text):
-        """Render safe HTML (tables, lists, formatting) while keeping math < / > safe."""
+        """Render safe HTML (tables, lists, formatting) and inline/display LaTeX math."""
         if not text:
             return ""
+        raw = _render_math_in_html(str(text))
         from bs4 import BeautifulSoup
-        soup = BeautifulSoup(str(text), "html.parser")
+        soup = BeautifulSoup(raw, "html.parser")
         for bad in soup(["script", "style", "iframe", "object", "embed"]):
             bad.decompose()
         for tag in soup.find_all(True):
@@ -1334,7 +1498,7 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
 
     body_parts = []
     q_counter = 0
-    for d_key, groups_map in grouped.items():
+    for d_idx, (d_key, groups_map) in enumerate(grouped.items()):
         if multi_date:
             d_qs = [
                 q
@@ -1343,26 +1507,8 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
                 for ql in chaps.values()
                 for q in ql
             ]
-            d_marks = 0.0
-            d_has_marks = False
-            for dq in d_qs:
-                dm = dq.get('marks')
-                if dm is not None and str(dm).strip() != '':
-                    try:
-                        d_marks += float(dm)
-                        d_has_marks = True
-                    except (TypeError, ValueError):
-                        pass
-            d_meta = f'{len(d_qs)} Question{"s" if len(d_qs) != 1 else ""}'
-            if d_has_marks:
-                d_m_str = int(d_marks) if d_marks.is_integer() else round(d_marks, 2)
-                d_meta += f' &middot; {d_m_str} Marks'
-            body_parts.append(
-                f'<div class="date-header">'
-                f'<span>Date: {escape(d_key)}</span>'
-                f'<span class="date-meta">{d_meta}</span>'
-                f'</div>'
-            )
+            body_parts.append(_build_exam_header(d_qs, d_override=d_key, page_break=(d_idx > 0)))
+            q_counter = 0
         for grp, subjects in groups_map.items():
             if grp:
                 body_parts.append(f'<div class="group-header">Group "{escape(grp)}"</div>')
@@ -1371,67 +1517,62 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
                 for chap, q_list in chapters.items():
                     if chap:
                         body_parts.append(f'<div class="chapter-header">{escape(chap)}</div>')
-                for q in q_list:
-                    q_counter += 1
-                    marks_disp = _format_marks_display(q)
-                    marks_html = f'<span class="q-marks">[{escape(marks_disp)}]</span>' if marks_disp else ''
-                    p_html = _render_passage(q.get('passage_id'))
-                    stem = _stem_html(q)
+                    for q in q_list:
+                        q_counter += 1
+                        marks_disp = _format_marks_display(q)
+                        marks_html = f'<span class="q-marks">[{escape(marks_disp)}]</span>' if marks_disp else ''
+                        p_html = _render_passage(q.get('passage_id'))
+                        stem = _stem_html(q)
 
-                    show_ans_q = _show_ans_for(q)
-                    extra_html = ''
-                    opts = q.get('options') or []
-                    if opts:
-                        letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-                        opt_items = []
-                        for idx, opt in enumerate(opts):
-                            lbl = letters[idx] if idx < len(letters) else str(idx + 1)
-                            opt_txt = _rich_html((opt.get('text') or '').strip())
-                            is_corr = show_ans_q and _is_opt_correct(opt)
-                            cls = 'mcq-opt mcq-opt-correct' if is_corr else 'mcq-opt'
-                            mark = ' &#10003;' if is_corr else ''
-                            opt_items.append(f'<div class="{cls}">({lbl}) {opt_txt}{mark}</div>')
-                        extra_html = f'<div class="mcq-grid">{"".join(opt_items)}</div>'
+                        show_ans_q = _show_ans_for(q)
+                        extra_html = ''
+                        opts = q.get('options') or []
+                        if opts:
+                            letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+                            opt_items = []
+                            for idx, opt in enumerate(opts):
+                                lbl = letters[idx] if idx < len(letters) else str(idx + 1)
+                                opt_txt = _rich_html((opt.get('text') or '').strip())
+                                is_corr = show_ans_q and _is_opt_correct(opt)
+                                cls = 'mcq-opt mcq-opt-correct' if is_corr else 'mcq-opt'
+                                mark = ' &#10003;' if is_corr else ''
+                                opt_items.append(f'<div class="{cls}">({lbl}) {opt_txt}{mark}</div>')
+                            extra_html = f'<div class="mcq-grid">{"".join(opt_items)}</div>'
 
-                    pairs = q.get('pairs') or []
-                    if pairs:
-                        if show_ans_q:
-                            col_b = [pr.get("answer") or "" for pr in pairs]
-                        else:
-                            # Sort Column B alphabetically on exam paper so answers aren't aligned
-                            col_b = sorted(
-                                [pr.get("answer") or "" for pr in pairs],
-                                key=lambda s: s.strip().lower(),
+                        pairs = q.get('pairs') or []
+                        if pairs:
+                            if show_ans_q:
+                                col_b = [pr.get("answer") or "" for pr in pairs]
+                            else:
+                                # Sort Column B alphabetically on exam paper so answers aren't aligned
+                                col_b = sorted(
+                                    [pr.get("answer") or "" for pr in pairs],
+                                    key=lambda s: s.strip().lower(),
+                                )
+                            rows_html = "".join(
+                                f'<tr><td>{i}. {safe_html(pr.get("subquestion") or "")}</td>'
+                                f'<td>{safe_html(ans_b)}</td></tr>'
+                                for i, (pr, ans_b) in enumerate(zip(pairs, col_b), 1)
                             )
-                        rows_html = "".join(
-                            f'<tr><td>{i}. {safe_html(pr.get("subquestion") or "")}</td>'
-                            f'<td>{safe_html(ans_b)}</td></tr>'
-                            for i, (pr, ans_b) in enumerate(zip(pairs, col_b), 1)
+                            extra_html += (
+                                '<table class="match-table">'
+                                '<tr><th>Column A</th><th>Column B</th></tr>'
+                                f'{rows_html}</table>'
+                            )
+
+                        ans_html = _answer_html(q)
+
+                        body_parts.append(
+                            f'<div class="question-block">'
+                            f'{p_html}'
+                            f'<div class="q-row">'
+                            f'<div class="q-num">{q_counter}.</div>'
+                            f'<div class="q-body">{stem}{extra_html}{ans_html}</div>'
+                            f'{marks_html}'
+                            f'</div></div>'
                         )
-                        extra_html += (
-                            '<table class="match-table">'
-                            '<tr><th>Column A</th><th>Column B</th></tr>'
-                            f'{rows_html}</table>'
-                        )
 
-                    ans_html = _answer_html(q)
-
-                    body_parts.append(
-                        f'<div class="question-block">'
-                        f'{p_html}'
-                        f'<div class="q-row">'
-                        f'<div class="q-num">{q_counter}.</div>'
-                        f'<div class="q-body">{stem}{extra_html}{ans_html}</div>'
-                        f'{marks_html}'
-                        f'</div></div>'
-                    )
-
-    meta_left = f'Full Marks: {escape(str(full_marks))}'
-    if date_line:
-        meta_left += f' &nbsp;|&nbsp; Date: {escape(date_line)}'
-    if include_answers:
-        meta_left += ' &nbsp;|&nbsp; <em>With Answers</em>'
-    meta_right = f'Time: {int(time_minutes)} Mins.' if time_minutes else ''
+    top_header_html = '' if multi_date else _build_exam_header(questions)
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="en">
@@ -1460,6 +1601,9 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
     border-bottom: 2px double #222;
     padding-bottom: 8px;
     margin-bottom: 12px;
+  }}
+  .exam-page-break {{
+    page-break-before: always;
   }}
   .inst-name {{
     font-size: 14pt;
@@ -1551,6 +1695,45 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
     margin-top: 2px;
     color: #222;
   }}
+  .math-inline {{
+    font-family: "Liberation Serif", "DejaVu Serif", serif;
+  }}
+  .math-display {{
+    font-family: "Liberation Serif", "DejaVu Serif", serif;
+    text-align: center;
+    margin: 6px 0;
+  }}
+  .math-rm {{
+    font-style: normal;
+  }}
+  .math-bar {{
+    display: inline-block;
+    border-top: 1px solid currentColor;
+    line-height: 1.05;
+    padding-top: 1px;
+  }}
+  .math-sqrt {{
+    display: inline-block;
+    border-top: 1px solid currentColor;
+    padding: 0 2px;
+    line-height: 1.1;
+  }}
+  .math-frac {{
+    display: inline-flex;
+    flex-direction: column;
+    vertical-align: middle;
+    text-align: center;
+    font-size: 0.88em;
+    line-height: 1.1;
+    margin: 0 2px;
+  }}
+  .math-frac .frac-num {{
+    border-bottom: 1px solid currentColor;
+    padding: 0 3px 1px 3px;
+  }}
+  .math-frac .frac-den {{
+    padding: 1px 3px 0 3px;
+  }}
   .mcq-grid {{
     display: flex;
     flex-wrap: wrap;
@@ -1610,16 +1793,8 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
 </style>
 </head>
 <body>
-  <div class="exam-header">
-    <div class="inst-name">{escape(inst_title)}</div>
-    {f'<div class="level-line">{escape(level_line)}</div>' if level_line else ''}
-    {f'<div class="paper-line">{escape(paper_line)}</div>' if paper_line else ''}
-    <div class="meta-bar">
-      <span>{meta_left}</span>
-      <span>{escape(meta_right)}</span>
-    </div>
-  </div>
-  {"".join(body_parts)}
+  {top_header_html}
+  {''.join(body_parts)}
 </body>
 </html>"""
 
