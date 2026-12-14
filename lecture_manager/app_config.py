@@ -44,6 +44,8 @@ DEFAULT_SETTINGS = [
      "Target video height (px) for library compression"),
     ("video_compress_crf", 28, "Media & Paths", "int",
      "FFmpeg CRF quality factor for compression (lower = higher quality)"),
+    ("youtube_upload_chunk_mb", 8, "Media & Paths", "int",
+     "YouTube resumable upload chunk size in MB (2-4 = smoother progress, 8+ = fewer API calls)"),
 ]
 
 _DEFAULTS_MAP = {k: (val, cat, vtype, desc) for k, val, cat, vtype, desc in DEFAULT_SETTINGS}

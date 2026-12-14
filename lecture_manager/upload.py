@@ -847,20 +847,33 @@ def upload_video_to_youtube(record, title=None, description=None, privacy_status
         }
     }
 
-    media = MediaFileUpload(file_path, chunksize=4*1024*1024, resumable=True)
+    from .app_config import get_setting
+    chunk_mb = max(1, int(get_setting("youtube_upload_chunk_mb", 8) or 8))
+    file_bytes = os.path.getsize(file_path)
+    media = MediaFileUpload(file_path, chunksize=chunk_mb * 1024 * 1024, resumable=True)
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
 
-    print_colored(f"[⏳] Uploading with privacy = {privacy_status}...", COLORS.BLUE)
+    print_colored(f"[⏳] Uploading with privacy = {privacy_status} ({chunk_mb} MB chunks)...", COLORS.BLUE)
 
     try:
         response = None
         if HAS_TQDM:
-            with tqdm(total=file_size, unit='MB', desc="Uploading", unit_scale=True, leave=True) as pbar:
+            with tqdm(
+                total=file_bytes,
+                unit='B',
+                unit_scale=True,
+                unit_divisor=1024,
+                desc="  Uploading",
+                dynamic_ncols=True,
+                colour='cyan',
+                bar_format='{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]',
+                leave=True,
+            ) as pbar:
                 while response is None:
                     status, response = request.next_chunk()
                     if status:
-                        uploaded = status.resumable_progress / (1024 * 1024)
-                        pbar.update(uploaded - pbar.n)
+                        pbar.update(status.resumable_progress - pbar.n)
+                pbar.update(file_bytes - pbar.n)
             print()
         else:
             sys.stdout.write("  Uploading")
@@ -869,7 +882,7 @@ def upload_video_to_youtube(record, title=None, description=None, privacy_status
             while response is None:
                 status, response = request.next_chunk()
                 if status:
-                    percent = int(status.resumable_progress / file_size * 100)
+                    percent = int(status.progress() * 100)
                     if percent > last_percent:
                         sys.stdout.write(f" {percent}%")
                         sys.stdout.flush()
@@ -1082,20 +1095,32 @@ def upload_cloud_only(record, privacy_status="private",
                   f"{record.get('time') or ''}")
         print()
 
-        media = MediaFileUpload(downloaded, chunksize=4 * 1024 * 1024,
+        from .app_config import get_setting
+        chunk_mb = max(1, int(get_setting("youtube_upload_chunk_mb", 8) or 8))
+        file_bytes = os.path.getsize(downloaded)
+        media = MediaFileUpload(downloaded, chunksize=chunk_mb * 1024 * 1024,
                                 resumable=True)
         request = youtube.videos().insert(part="snippet,status",
                                           body=body, media_body=media)
 
         response = None
         if HAS_TQDM:
-            with tqdm(total=size_mb, unit='MB', desc="    Uploading",
-                      unit_scale=True, leave=True) as pbar:
+            with tqdm(
+                total=file_bytes,
+                unit='B',
+                unit_scale=True,
+                unit_divisor=1024,
+                desc="    Uploading",
+                dynamic_ncols=True,
+                colour='cyan',
+                bar_format='{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]',
+                leave=True,
+            ) as pbar:
                 while response is None:
                     status, response = request.next_chunk()
                     if status:
-                        done = status.resumable_progress / (1024 * 1024)
-                        pbar.update(done - pbar.n)
+                        pbar.update(status.resumable_progress - pbar.n)
+                pbar.update(file_bytes - pbar.n)
             print()
         else:
             # Fallback progress when tqdm isn't installed
