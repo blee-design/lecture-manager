@@ -1128,7 +1128,8 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
     levels = _uniq_nonempty(q.get('level') for q in questions)
     aliases = _uniq_nonempty(q.get('alias') for q in questions)
     papers = _uniq_nonempty(q.get('paper') for q in questions)
-    dates = _uniq_nonempty(q.get('date') for q in questions)
+    dates = _uniq_nonempty((q.get('date') or q.get('question_date')) for q in questions)
+    multi_date = len(dates) > 1
 
     inst_title = insts[0] if len(insts) == 1 else (" / ".join(insts) if insts else "Question Paper")
     if len(abbrs) == 1 and abbrs[0] not in inst_title:
@@ -1161,19 +1162,23 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
         else:
             full_marks = len(questions)
 
-    # Group by Group -> Subject -> Chapter while preserving natural order
+    # Group by (Date when multi-date) -> Group -> Subject -> Chapter while preserving natural order
     grouped = OrderedDict()
     for q in questions:
+        d_key = ((q.get('date') or q.get('question_date') or '').strip() or '(No Date)') if multi_date else ''
         grp = (q.get('group') or '').strip()
         subj = (q.get('subject') or 'General').strip()
         chap = (q.get('chapter') or '').strip()
-        grouped.setdefault(grp, OrderedDict())
-        grouped[grp].setdefault(subj, OrderedDict())
-        grouped[grp][subj].setdefault(chap, []).append(q)
+        grouped.setdefault(d_key, OrderedDict())
+        grouped[d_key].setdefault(grp, OrderedDict())
+        grouped[d_key][grp].setdefault(subj, OrderedDict())
+        grouped[d_key][grp][subj].setdefault(chap, []).append(q)
 
     if verbose:
-        n_groups = len([g for g in grouped if g])
-        n_subjs = sum(len(subjs) for subjs in grouped.values())
+        n_groups = len({g for groups in grouped.values() for g in groups if g})
+        n_subjs = sum(len(subjs) for groups in grouped.values() for subjs in groups.values())
+
+    if verbose:
         print_colored(
             f"  [2/3] Building exam layout ({inst_title} · Full Marks: {full_marks} · "
             f"{n_groups} group(s), {n_subjs} subject(s))...",
@@ -1329,14 +1334,43 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
 
     body_parts = []
     q_counter = 0
-    for grp, subjects in grouped.items():
-        if grp:
-            body_parts.append(f'<div class="group-header">Group "{escape(grp)}"</div>')
-        for subj, chapters in subjects.items():
-            body_parts.append(f'<div class="subject-header">{escape(subj)}</div>')
-            for chap, q_list in chapters.items():
-                if chap:
-                    body_parts.append(f'<div class="chapter-header">{escape(chap)}</div>')
+    for d_key, groups_map in grouped.items():
+        if multi_date:
+            d_qs = [
+                q
+                for subjs in groups_map.values()
+                for chaps in subjs.values()
+                for ql in chaps.values()
+                for q in ql
+            ]
+            d_marks = 0.0
+            d_has_marks = False
+            for dq in d_qs:
+                dm = dq.get('marks')
+                if dm is not None and str(dm).strip() != '':
+                    try:
+                        d_marks += float(dm)
+                        d_has_marks = True
+                    except (TypeError, ValueError):
+                        pass
+            d_meta = f'{len(d_qs)} Question{"s" if len(d_qs) != 1 else ""}'
+            if d_has_marks:
+                d_m_str = int(d_marks) if d_marks.is_integer() else round(d_marks, 2)
+                d_meta += f' &middot; {d_m_str} Marks'
+            body_parts.append(
+                f'<div class="date-header">'
+                f'<span>Date: {escape(d_key)}</span>'
+                f'<span class="date-meta">{d_meta}</span>'
+                f'</div>'
+            )
+        for grp, subjects in groups_map.items():
+            if grp:
+                body_parts.append(f'<div class="group-header">Group "{escape(grp)}"</div>')
+            for subj, chapters in subjects.items():
+                body_parts.append(f'<div class="subject-header">{escape(subj)}</div>')
+                for chap, q_list in chapters.items():
+                    if chap:
+                        body_parts.append(f'<div class="chapter-header">{escape(chap)}</div>')
                 for q in q_list:
                     q_counter += 1
                     marks_disp = _format_marks_display(q)
@@ -1449,6 +1483,23 @@ def create_exam_pdf(questions, output_file, verbose=False, time_minutes=90,
     font-size: 9.8pt;
     font-weight: 600;
     margin-top: 8px;
+  }}
+  .date-header {{
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    background: #f0f2f5;
+    border-left: 4px solid #222;
+    padding: 5px 10px;
+    font-size: 11pt;
+    font-weight: 700;
+    margin: 16px 0 8px 0;
+    page-break-after: avoid;
+  }}
+  .date-header .date-meta {{
+    font-size: 9.2pt;
+    font-weight: 600;
+    color: #444;
   }}
   .group-header {{
     text-align: center;
