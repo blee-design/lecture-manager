@@ -1555,7 +1555,8 @@ def main():
                 idx = int(choice) - 1
                 if 0 <= idx < len(items):
                     items[idx][1]()
-                    input("\nPress Enter to continue...")
+                    if items[idx][1] is not pomodoro_launcher:
+                        input("\nPress Enter to continue...")
                 else:
                     print_colored("[!] Invalid option.", COLORS.RED)
                     input("\nPress Enter to continue...")
