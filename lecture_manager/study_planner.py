@@ -5,26 +5,39 @@ import os
 import re
 from datetime import datetime, date, time, timedelta
 
-EXPORTS_DIR = os.path.join("exports", "pomodoro")
-BACKUPS_DIR = "backups"
+from .utils import get_exports_root, get_backups_dir
+
+
+def _exports_dir():
+    return os.path.join(get_exports_root(), "pomodoro")
+
+
+def _backups_dir():
+    return get_backups_dir()
+
+
+EXPORTS_DIR = _exports_dir()
+BACKUPS_DIR = _backups_dir()
 
 
 def get_default_export_path(plan_name=None):
     """Return backups/timetable_full_... for full backup, or exports/pomodoro/... for a single plan."""
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     if plan_name is None:
-        os.makedirs(BACKUPS_DIR, exist_ok=True)
-        return os.path.join(BACKUPS_DIR, f"timetable_full_backup_{ts}.json")
-    os.makedirs(EXPORTS_DIR, exist_ok=True)
+        bdir = _backups_dir()
+        os.makedirs(bdir, exist_ok=True)
+        return os.path.join(bdir, f"timetable_full_backup_{ts}.json")
+    edir = _exports_dir()
+    os.makedirs(edir, exist_ok=True)
     safe_plan = "".join(c if c.isalnum() or c in "-_" else "_" for c in plan_name)
-    return os.path.join(EXPORTS_DIR, f"timetable_{safe_plan}_{ts}.json")
+    return os.path.join(edir, f"timetable_{safe_plan}_{ts}.json")
 
 
 def resolve_import_path(filepath):
     """If a bare filename is given, search CWD, exports/pomodoro/, then backups/."""
     if os.path.exists(filepath) or os.path.dirname(filepath):
         return filepath
-    for folder in (EXPORTS_DIR, BACKUPS_DIR):
+    for folder in (_exports_dir(), _backups_dir()):
         candidate = os.path.join(folder, filepath)
         if os.path.exists(candidate):
             return candidate

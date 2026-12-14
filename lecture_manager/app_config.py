@@ -48,6 +48,16 @@ DEFAULT_SETTINGS = [
      "Target video height (px) for library compression"),
     ("video_compress_crf", 28, "Media & Paths", "int",
      "FFmpeg CRF quality factor for compression (lower = higher quality)"),
+    ("root_dir", "~/foxCloud/office/RootData", "Media & Paths", "str",
+     "Root directory for organized lecture library and Facebook media"),
+    ("trash_dir", "~/.lecture_trash", "Media & Paths", "str",
+     "Directory for soft-deleted / trashed lecture files"),
+    ("download_dir", "", "Media & Paths", "str",
+     "Temp download directory (blank = <project>/downloads)"),
+    ("exports_dir", "", "Media & Paths", "str",
+     "Base exports directory (blank = <project>/exports)"),
+    ("backups_dir", "", "Media & Paths", "str",
+     "Full backups directory (blank = <project>/backups)"),
     ("youtube_upload_chunk_mb", 8, "Media & Paths", "int",
      "YouTube resumable upload chunk size in MB (2-4 = smoother progress, 8+ = fewer API calls)"),
 ]
@@ -151,6 +161,12 @@ def set_setting(key, value):
     cur.close()
     conn.close()
     _CACHE[key] = _cast_value(raw, vtype)
+    if key in ("root_dir", "trash_dir", "download_dir", "exports_dir", "backups_dir"):
+        try:
+            from .utils import refresh_paths
+            refresh_paths()
+        except Exception:
+            pass
 
 
 def get_settings_grouped():

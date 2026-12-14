@@ -8,14 +8,16 @@ import html2text
 from decimal import Decimal
 from .constants import DISPLAY_SEPARATOR
 
-ROOT_DIR = os.path.expanduser("~/foxCloud/office/RootData")
-TRASH_DIR = os.path.expanduser("~/.lecture_trash")
-# Temp landing zone for CLI YouTube downloads (before organizing into RootData).
-# Anchored to the project root, so it works regardless of CWD.
-DOWNLOAD_DIR = os.path.join(
+_DEFAULT_ROOT_DIR = os.path.expanduser("~/foxCloud/office/RootData")
+_DEFAULT_TRASH_DIR = os.path.expanduser("~/.lecture_trash")
+_DEFAULT_DOWNLOAD_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     'downloads',
 )
+
+ROOT_DIR = _DEFAULT_ROOT_DIR
+TRASH_DIR = _DEFAULT_TRASH_DIR
+DOWNLOAD_DIR = _DEFAULT_DOWNLOAD_DIR
 
 
 # ANSI color codes
@@ -54,6 +56,9 @@ COLOR_MAP = {
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXPORTS_ROOT = os.path.join(PROJECT_ROOT, 'exports')
 
+_DEFAULT_EXPORTS_ROOT = EXPORTS_ROOT
+_DEFAULT_BACKUPS_DIR = os.path.join(PROJECT_ROOT, 'backups')
+
 _EXPORT_CATEGORIES = {
     'questions': os.path.join(EXPORTS_ROOT, 'questions'),
     'lectures':  os.path.join(EXPORTS_ROOT, 'lectures'),
@@ -62,6 +67,46 @@ _EXPORT_CATEGORIES = {
     'exams':     os.path.join(EXPORTS_ROOT, 'exams'),
     'pomodoro':  os.path.join(EXPORTS_ROOT, 'pomodoro'),
 }
+
+
+def _cfg_path(key, default_path):
+    try:
+        from .app_config import get_setting
+        val = (get_setting(key, "") or "").strip()
+        return os.path.expanduser(val) if val else default_path
+    except Exception:
+        return default_path
+
+
+def get_root_dir():
+    return _cfg_path("root_dir", _DEFAULT_ROOT_DIR)
+
+
+def get_trash_dir():
+    return _cfg_path("trash_dir", _DEFAULT_TRASH_DIR)
+
+
+def get_download_dir():
+    return _cfg_path("download_dir", _DEFAULT_DOWNLOAD_DIR)
+
+
+def get_exports_root():
+    return _cfg_path("exports_dir", _DEFAULT_EXPORTS_ROOT)
+
+
+def get_backups_dir():
+    return _cfg_path("backups_dir", _DEFAULT_BACKUPS_DIR)
+
+
+def refresh_paths():
+    """Sync module-level path constants from app_config."""
+    global ROOT_DIR, TRASH_DIR, DOWNLOAD_DIR, EXPORTS_ROOT
+    ROOT_DIR = get_root_dir()
+    TRASH_DIR = get_trash_dir()
+    DOWNLOAD_DIR = get_download_dir()
+    EXPORTS_ROOT = get_exports_root()
+    for cat in list(_EXPORT_CATEGORIES.keys()):
+        _EXPORT_CATEGORIES[cat] = os.path.join(EXPORTS_ROOT, cat)
 
 
 def resolve_export_path(filename, category='questions'):

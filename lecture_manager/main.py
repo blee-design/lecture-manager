@@ -1518,26 +1518,26 @@ def main():
                             subject_name = resolved.get("subject_name")
                         else:
                             conn = get_connection()
-                        cur = conn.cursor(dictionary=True)
-                        cur.execute("""
-                            SELECT s.id, s.name, p.display_name AS paper_name
-                            FROM subjects s
-                            JOIN papers p ON p.paper_key = s.paper
-                            JOIN syllabi sy ON sy.id = p.syllabus_id
-                            WHERE s.active = 1 AND sy.syllabus_key = %s
-                            ORDER BY p.display_order, s.chapter, s.name
-                        """, (syllabus_key,))
-                        subs = cur.fetchall()
-                        cur.close()
-                        conn.close()
-                        if subs:
-                            print("\nSubjects:")
-                            for i, sub in enumerate(subs, 1):
-                                print(f"  {i}. [{sub['paper_name']}] {sub['name']}")
-                            sub_in = input("Pick subject # (blank to skip): ").strip()
-                            if sub_in.isdigit() and 1 <= int(sub_in) <= len(subs):
-                                subject_id = subs[int(sub_in) - 1]["id"]
-                                subject_name = subs[int(sub_in) - 1]["name"]
+                            cur = conn.cursor(dictionary=True)
+                            cur.execute("""
+                                SELECT s.id, s.name, p.display_name AS paper_name
+                                FROM subjects s
+                                JOIN papers p ON p.paper_key = s.paper
+                                JOIN syllabi sy ON sy.id = p.syllabus_id
+                                WHERE s.active = 1 AND sy.syllabus_key = %s
+                                ORDER BY p.display_order, s.chapter, s.name
+                            """, (syllabus_key,))
+                            subs = cur.fetchall()
+                            cur.close()
+                            conn.close()
+                            if subs:
+                                print("\nSubjects:")
+                                for i, sub in enumerate(subs, 1):
+                                    print(f"  {i}. [{sub['paper_name']}] {sub['name']}")
+                                sub_in = input("Pick subject # (blank to skip): ").strip()
+                                if sub_in.isdigit() and 1 <= int(sub_in) <= len(subs):
+                                    subject_id = subs[int(sub_in) - 1]["id"]
+                                    subject_name = subs[int(sub_in) - 1]["name"]
 
                 title = input("Optional label/title (blank = subject): ").strip() or None
                 task_title = input("Optional default task text (blank to skip): ").strip() or None
