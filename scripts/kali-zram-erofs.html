@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kali: zram + EROFS Setup Guide</title>
+<style>
+  :root {
+    --bg: #f7f7f9;
+    --card: #ffffff;
+    --text: #1d1d1f;
+    --muted: #6b6b70;
+    --accent: #2a6df4;
+    --code-bg: #1e1e24;
+    --code-text: #e6e6e6;
+    --border: #e2e2e6;
+    --warn-bg: #fff7e6;
+    --warn-border: #f0b429;
+    --ok-bg: #e9f7ee;
+    --ok-border: #34a853;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    padding: 2rem 1rem;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  header {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 2rem;
+    margin-bottom: 1.5rem;
+  }
+  header h1 { margin: 0 0 0.5rem 0; font-size: 1.8rem; }
+  header p { margin: 0; color: var(--muted); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.75rem 2rem;
+    margin-bottom: 1.25rem;
+  }
+  h2 {
+    margin-top: 0;
+    font-size: 1.35rem;
+    border-bottom: 2px solid var(--accent);
+    padding-bottom: 0.5rem;
+  }
+  h3 { margin-top: 1.5rem; font-size: 1.1rem; }
+  code {
+    font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+    background: #eef0f3;
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+    font-size: 0.9em;
+  }
+  pre {
+    background: var(--code-bg);
+    color: var(--code-text);
+    padding: 1rem 1.25rem;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    margin: 0.75rem 0;
+  }
+  pre code { background: none; padding: 0; color: inherit; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    font-size: 0.92rem;
+  }
+  th, td {
+    text-align: left;
+    padding: 0.55rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  th { background: #f0f2f5; font-weight: 600; }
+  .warn, .ok {
+    border-left: 4px solid;
+    padding: 0.9rem 1.1rem;
+    border-radius: 6px;
+    margin: 1rem 0;
+  }
+  .warn { background: var(--warn-bg); border-color: var(--warn-border); }
+  .ok { background: var(--ok-bg); border-color: var(--ok-border); }
+  .toc {
+    background: #f0f4ff;
+    border: 1px solid #c9d8ff;
+    border-radius: 8px;
+    padding: 1rem 1.5rem;
+  }
+  .toc ol { margin: 0.5rem 0 0 0; padding-left: 1.5rem; }
+  .toc a { color: var(--accent); text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+  footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.85rem;
+    padding: 1rem;
+  }
+  @media print {
+    body { background: #fff; padding: 0; }
+    section, header { box-shadow: none; break-inside: avoid; }
+    pre { white-space: pre-wrap; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Kali Linux: zram (RAM Compression) + EROFS (Storage Compression)</h1>
+  <p>Reproducible setup for an old i5 / 8 GB RAM / 512 GB SSD laptop. Save this file — it works offline.</p>
+</header>
+
+<nav class="toc">
+  <strong>Contents</strong>
+  <ol>
+    <li><a href="#overview">Overview &amp; What You Get</a></li>
+    <li><a href="#part1">Part 1 — zram with lz4</a></li>
+    <li><a href="#part2">Part 2 — sysctl tuning</a></li>
+    <li><a href="#part3">Part 3 — EROFS</a></li>
+    <li><a href="#verify">Part 4 — Verify after reboot</a></li>
+    <li><a href="#hibernate">Part 5 — Hibernation notes</a></li>
+    <li><a href="#gotchas">Part 6 — Common gotchas</a></li>
+    <li><a href="#appendix">Appendix — Useful commands</a></li>
+  </ol>
+</nav>
+
+<section id="overview">
+  <h2>1. Overview &amp; What You Get</h2>
+  <p>Two independent compression layers that complement each other:</p>
+  <table>
+    <tr><th>Layer</th><th>What it compresses</th><th>Benefit</th></tr>
+    <tr>
+      <td><strong>zram</strong> (RAM)</td>
+      <td>Swap pages, before they leave RAM</td>
+      <td>8 GB behaves like ~12–16 GB under pressure; less SSD wear</td>
+    </tr>
+    <tr>
+      <td><strong>EROFS</strong> (storage)</td>
+      <td>Read-only files/images on disk</td>
+      <td>Less data read off SSD into page cache; smaller images</td>
+    </tr>
+  </table>
+  <div class="ok">
+    <strong>Tested target:</strong> Dell laptop, Intel i5 (pre-Skylake), 8 GB RAM, 512 GB SSD,
+    Kali Linux (Debian-based), kernel ≥ 5.4. Config uses <code>lz4</code> for zram (CPU-friendly)
+    and <code>lz4hc</code> for EROFS.
+  </div>
+</section>
+
+<section id="part1">
+  <h2>2. Part 1 — zram with lz4 (RAM Compression)</h2>
+
+  <h3>2.1 Install</h3>
+  <pre><code>sudo apt update
+sudo apt install zram-tools</code></pre>
+
+  <h3>2.2 Check available algorithms</h3>
+  <p>Confirm <code>lz4</code> is listed by the kernel:</p>
+  <pre><code>cat /sys/block/zram0/comp_algorithm</code></pre>
+  <p>Expected output (brackets = active):</p>
+  <pre><code>lz4 lz4hc [zstd] deflate</code></pre>
+  <p>If <code>lz4</code> is missing (very old kernels only), use <code>lzo-rle</code> instead.</p>
+
+  <h3>2.3 Configure</h3>
+  <pre><code>sudo nano /etc/default/zramswap</code></pre>
+  <p>Set these two lines (replace existing values):</p>
+  <pre><code>ALGO=lz4
+PERCENT=50</code></pre>
+  <p>Save: <code>Ctrl+O</code>, <code>Enter</code>, <code>Ctrl+X</code>.</p>
+
+  <h3>2.4 Enable and start</h3>
+  <pre><code>sudo systemctl enable --now zramswap</code></pre>
+
+  <h3>2.5 Verify</h3>
+  <pre><code>zramctl
+swapon --show</code></pre>
+  <p>Expected: <code>/dev/zram0</code> with algorithm <code>lz4</code>, size ~3.8G, priority <strong>100</strong>.
+  Disk swap partition (if any) at priority <strong>-1</strong>.</p>
+
+  <div class="warn">
+    <strong>Important:</strong> If your system uses <code>systemd-zram-generator</code> instead
+    (rare on Kali), edit <code>/etc/systemd/zram-generator.conf</code> and set
+    <code>compression-algorithm = lz4</code> under <code>[zram0]</code>, then
+    <code>sudo systemctl daemon-reload</code>. Do <em>not</em> have both tools active.
+  </div>
+</section>
+
+<section id="part2">
+  <h2>3. Part 2 — sysctl tuning for zram</h2>
+
+  <h3>3.1 Create one tuning file</h3>
+  <pre><code>sudo nano /etc/sysctl.d/99-zram.conf</code></pre>
+  <p>Contents:</p>
+  <pre><code>vm.swappiness = 150
+vm.page-cluster = 0</code></pre>
+  <ul>
+    <li><code>swappiness=150</code> — push cold anonymous pages into compressed RAM
+      instead of dropping page cache. Correct for zram.</li>
+    <li><code>page-cluster=0</code> — disable swap readahead; swap-in comes from
+      RAM-speed zram, so readahead is wasted work.</li>
+  </ul>
+
+  <h3>3.2 Apply</h3>
+  <pre><code>sudo sysctl --system</code></pre>
+
+  <h3>3.3 Verify</h3>
+  <pre><code>sysctl vm.swappiness vm.page-cluster</code></pre>
+  <p>Should print <code>150</code> and <code>0</code>.</p>
+
+  <div class="warn">
+    <strong>Do not create a second file</strong> (e.g. <code>99-zram-tuning.conf</code>)
+    with the same keys. <code>sysctl</code> applies files in alphabetical order and the
+    last one silently wins. Keep exactly one source of truth.
+  </div>
+</section>
+
+<section id="part3">
+  <h2>4. Part 3 — EROFS (Storage Compression)</h2>
+
+  <h3>4.1 Install user-space tools</h3>
+  <pre><code>sudo apt install erofs-utils</code></pre>
+
+  <h3>4.2 Load kernel module</h3>
+  <pre><code>sudo modprobe erofs
+lsmod | grep erofs</code></pre>
+  <p>You should see <code>erofs</code> listed. The refcount <code>0</code> is normal —
+  it just means no image is mounted yet.</p>
+
+  <h3>4.3 Build and mount a test image</h3>
+  <pre><code>mkdir -p ~/erofs-test/src
+echo "hello from EROFS" &gt; ~/erofs-test/src/hello.txt
+
+# Build with lz4hc compression (level 9 = max)
+mkfs.erofs -zlz4hc,9 ~/erofs-test/test.erofs ~/erofs-test/src
+
+# Mount read-only via loop device
+sudo mkdir -p /mnt/erofs-test
+sudo mount -t erofs -o loop,ro ~/erofs-test/test.erofs /mnt/erofs-test
+
+# Read it
+cat /mnt/erofs-test/hello.txt
+# -&gt; hello from EROFS
+
+# Unmount
+sudo umount /mnt/erofs-test</code></pre>
+
+  <h3>4.4 Inspect an image without mounting</h3>
+  <pre><code># Superblock info
+dump.erofs -s ~/erofs-test/test.erofs
+
+# Full statistics (compression ratio, file counts)
+dump.erofs -S ~/erofs-test/test.erofs</code></pre>
+  <p>Note: the statistics flag is uppercase <code>-S</code>. <code>--stat</code> does
+  not exist in erofs-utils 1.9.x.</p>
+
+  <h3>4.5 Compressors available</h3>
+  <pre><code>mkfs.erofs --version</code></pre>
+  <p>Typical output: <code>lz4, lz4hc, lzma, deflate, libdeflate, zstd</code>.
+  Recommended default: <code>lz4hc</code> for a balance of ratio and decompression speed.
+  Use <code>-z zstd</code> for maximum ratio on cold data.</p>
+
+  <div class="warn">
+    <strong>EROFS is read-only.</strong> Do not attempt to mount it as <code>/</code> or any
+    writable path. Intended uses: static toolkits, wordlists, datasets, container layers,
+    forensic/immutable images, chroot/namespace rootfs with an overlay for writes.
+  </div>
+</section>
+
+<section id="verify">
+  <h2>5. Part 4 — Verify after reboot</h2>
+  <p>Nothing below needs re-running on each boot; these are read-only checks.</p>
+  <table>
+    <tr><th>Command</th><th>Expected</th></tr>
+    <tr><td><code>zramctl</code></td><td><code>/dev/zram0</code>, <code>lz4</code>, ~3.8G</td></tr>
+    <tr><td><code>cat /sys/block/zram0/comp_algorithm</code></td><td><code>[lz4]</code> bracketed</td></tr>
+    <tr><td><code>swapon --show</code></td><td>zram0 priority 100; disk swap priority -1</td></tr>
+    <tr><td><code>sysctl vm.swappiness vm.page-cluster</code></td><td><code>150</code>, <code>0</code></td></tr>
+    <tr><td><code>lsmod | grep erofs</code></td><td>module loaded after first mount (autoloads on demand)</td></tr>
+    <tr><td><code>grep -i zram /etc/fstab</code></td><td>no output (no conflicting fstab entry)</td></tr>
+  </table>
+</section>
+
+<section id="hibernate">
+  <h2>6. Part 5 — Hibernation notes (important)</h2>
+
+  <p>Hibernation and zram interact in non-obvious ways. The kernel <strong>cannot</strong>
+  hibernate to zram (the image would be lost on power-off), so it must use a real disk
+  swap partition.</p>
+
+  <h3>6.1 Requirements for hibernation</h3>
+  <ul>
+    <li>A real swap partition (or file) on disk, large enough for the hibernation image —
+      usually ≥ RAM size. At minimum, a bit more than your current used RAM.</li>
+    <li>The kernel must know where to resume from. On modern UEFI systems with systemd,
+      this is tracked automatically via an EFI variable
+      (<code>HibernateLocation-…</code>).</li>
+    <li>On <strong>Legacy BIOS</strong> systems, or if that EFI variable is absent, you
+      must pass <code>resume=</code> on the kernel command line.</li>
+  </ul>
+
+  <h3>6.2 Diagnose your system</h3>
+  <pre><code># UEFI or Legacy BIOS?
+ls /sys/firmware/efi 2&gt;/dev/null &amp;&amp; echo UEFI || echo "Legacy BIOS"
+
+# Current kernel command line
+cat /proc/cmdline
+
+# Which swap has the hibernation image?
+swapon --show
+cat /proc/swaps</code></pre>
+
+  <h3>6.3 Fix on Legacy BIOS (or when EFI var is missing)</h3>
+  <ol>
+    <li>Find the UUID of your disk swap partition:
+      <pre><code>sudo blkid /dev/sda2</code></pre>
+    </li>
+    <li>Edit GRUB:
+      <pre><code>sudo nano /etc/default/grub</code></pre>
+      Set:
+      <pre><code>GRUB_CMDLINE_LINUX_DEFAULT="quiet resume=UUID=&lt;paste-uuid-here&gt;"</code></pre>
+    </li>
+    <li>Regenerate GRUB and initramfs:
+      <pre><code>sudo update-grub
+sudo update-initramfs -u -k all</code></pre>
+    </li>
+    <li>Reboot, then test:
+      <pre><code>sudo systemctl hibernate</code></pre>
+    </li>
+  </ol>
+
+  <h3>6.4 "Second hibernation fails" bug</h3>
+  <p>A known kernel issue leaves <code>pm_abort_suspend</code> &gt; 0 after a resume,
+  which blocks the next hibernate attempt. Symptoms in <code>dmesg</code>:
+  "PM: Wakeup pending". If this recurs:</p>
+  <ul>
+    <li>Perform a full <strong>cold boot</strong> (shutdown, wait, power on) — this clears
+      the stale flag.</li>
+    <li>Update the kernel: <code>sudo apt update &amp;&amp; sudo apt full-upgrade</code>.
+      Kernels 5.9+ have fixes for most of these paths.</li>
+    <li>As a workaround, some users disable zram just before hibernating:
+      <pre><code>sudo swapoff /dev/zram0
+sudo systemctl hibernate</code></pre>
+      (Remember to re-enable it on resume: <code>sudo swapon /dev/zram0</code>.)</li>
+  </ul>
+
+  <div class="warn">
+    <strong>Do not force-hibernate repeatedly.</strong> If hibernation fails, check
+    <code>dmesg | grep -i -E 'hibernate|resume|PM:'</code> for the actual reason.
+    <code>PM: Image not found (code -22)</code> after an emergency power-off is normal —
+    no image was written, so nothing to resume.
+  </div>
+</section>
+
+<section id="gotchas">
+  <h2>7. Part 6 — Common gotchas</h2>
+
+  <h3>7.1 <code>zramctl --reset</code> removes the device</h3>
+  <p>After <code>sudo zramctl --reset /dev/zram0</code>, the device node may disappear.
+  Recreate it:</p>
+  <pre><code>sudo cat /sys/class/zram-control/hot_add   # prints new device ID
+sudo zramctl --algorithm lz4 --size 4118253568 /dev/zram0
+sudo mkswap /dev/zram0
+sudo swapon --priority 100 /dev/zram0</code></pre>
+
+  <h3>7.2 Changing the algorithm on a live zram device</h3>
+  <p><code>echo lz4 | sudo tee /sys/block/zram0/comp_algorithm</code> fails with
+  <em>"Device or resource busy"</em> once the device has been initialised. You must
+  swapoff → reset → reconfigure → mkswap → swapon, or simply restart
+  <code>zramswap.service</code> (which does the cycle for you):</p>
+  <pre><code>sudo systemctl restart zramswap</code></pre>
+
+  <h3>7.3 Disk swap gains pages when zram is down</h3>
+  <p>If you ever destroy zram without an immediate replacement, the kernel falls back to
+  the disk swap. After bringing zram back:</p>
+  <pre><code>sudo swapoff /dev/sda2 &amp;&amp; sudo swapon /dev/sda2</code></pre>
+  <p>This pulls those pages back into RAM/zram and leaves the SSD clean.</p>
+
+  <h3>7.4 Duplicate sysctl files</h3>
+  <p>Check for leftovers:</p>
+  <pre><code>ls -l /etc/sysctl.d/*zram*</code></pre>
+  <p>Keep exactly one. Delete the others.</p>
+
+  <h3>7.5 EROFS numbers look "bad" on small files</h3>
+  <p>A directory of many tiny files (e.g. <code>/usr/share/doc</code>) compresses poorly
+  because <code>mkfs.erofs</code> skips compression below ~4 KiB. For better ratios on
+  small-file-heavy trees:</p>
+  <pre><code>mkfs.erofs -zlz4hc,9 -E force-inode-compressed out.erofs /path/to/dir</code></pre>
+  <p>For realistic high-ratio data, target <code>/usr/share/wordlists</code>, JSON/CSV/XML
+  dumps, or uncompressed binaries — not directories dominated by already-compressed
+  PDFs/PNGs/<code>.gz</code>.</p>
+</section>
+
+<section id="appendix">
+  <h2>8. Appendix — Useful commands</h2>
+
+  <h3>zram state</h3>
+  <pre><code>zramctl
+swapon --show
+free -h
+cat /sys/block/zram0/comp_algorithm</code></pre>
+
+  <h3>sysctl</h3>
+  <pre><code>sysctl vm.swappiness vm.page-cluster
+sudo sysctl --system | grep -E 'swappiness|page-cluster'</code></pre>
+
+  <h3>EROFS</h3>
+  <pre><code>dump.erofs -s image.erofs         # superblock
+dump.erofs -S image.erofs         # statistics (compression ratio, file counts)
+dump.erofs --path=/file image.erofs
+sudo mount -t erofs -o loop,ro image.erofs /mnt/point
+sudo umount /mnt/point</code></pre>
+
+  <h3>Hibernation debugging</h3>
+  <pre><code>cat /proc/cmdline
+ls /sys/firmware/efi 2&gt;/dev/null &amp;&amp; echo UEFI || echo BIOS
+sudo dmesg | grep -i -E 'hibernate|resume|PM:'
+journalctl -b -u systemd-hibernate.service</code></pre>
+
+  <h3>Service management</h3>
+  <pre><code>systemctl status zramswap
+systemctl is-enabled zramswap
+sudo systemctl restart zramswap</code></pre>
+</section>
+
+<footer>
+  Saved from a working Kali setup on an old i5 / 8 GB laptop. No internet needed to read.
+</footer>
+
+</div>
+</body>
+</html>
