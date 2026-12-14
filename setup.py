@@ -108,7 +108,8 @@ setup(
         # OAuth for Instapaper Full API
         "requests-oauthlib>=1.3.0",
 
-        # Pomodoro analytics charts
+        # Pomodoro UI & analytics charts
+        "customtkinter>=5.2.0",
         "matplotlib>=3.0.0",
         "numpy>=1.20.0",
 

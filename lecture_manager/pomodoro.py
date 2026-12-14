@@ -6,7 +6,11 @@ from datetime import datetime, timedelta
 import calendar
 import tkinter as tk
 import random
+import customtkinter as ctk
 from tkinter import ttk, messagebox, scrolledtext, simpledialog, filedialog
+
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("blue")
 from datetime import datetime
 import os
 import re
@@ -219,22 +223,28 @@ def configure_styles():
 
 def make_card(parent, title, **grid_kw):
     """
-    Borderless card surface with a subtle title row.
+    Rounded modern card surface with a subtle 1px border and title row.
     Returns (card_frame, content_frame). Put child widgets inside content.
     """
-    card = tk.Frame(parent, bg=PALETTE['card'], bd=0, highlightthickness=0)
+    card = ctk.CTkFrame(
+        parent,
+        fg_color=PALETTE['card'],
+        corner_radius=14,
+        border_width=1,
+        border_color=PALETTE['border'],
+    )
     if grid_kw:
         card.grid(**grid_kw)
 
     tk.Label(card, text=title, bg=PALETTE['card'],
              fg=PALETTE['text_muted'],
              font=('Helvetica Neue', 10, 'bold'),
-             anchor='w', padx=14, pady=8).pack(fill='x', pady=(8, 4))
+             anchor='w', padx=14, pady=6).pack(fill='x', padx=2, pady=(8, 4))
 
     tk.Frame(card, bg=PALETTE['border'], height=1).pack(fill='x', padx=14)
 
-    content = tk.Frame(card, bg=PALETTE['card'], padx=14, pady=12)
-    content.pack(fill='both', expand=True)
+    content = tk.Frame(card, bg=PALETTE['card'], padx=14, pady=10)
+    content.pack(fill='both', expand=True, padx=2, pady=(0, 4))
     return card, content
 
 # ====================== PIE CHART HELPER ======================
@@ -638,33 +648,16 @@ class PomodoroApp:
             messagebox.showinfo(title, msg)
 
     def _create_scrollable_container(self):
-        container = ttk.Frame(self.root)
-        container.pack(fill=tk.BOTH, expand=True)
-
-        self.canvas = tk.Canvas(container, bg="#0f1117", highlightthickness=0)
-        scrollbar = ttk.Scrollbar(container, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=scrollbar.set)
-
-        self.canvas.pack(side="left", fill=tk.BOTH, expand=True)
-        scrollbar.pack(side="right", fill="y")
-
-        self.scrollable_frame = ttk.Frame(self.canvas, padding="10")
-        self.canvas_window = self.canvas.create_window(
-            (0, 0), window=self.scrollable_frame, anchor="nw"
+        self.scrollable_frame = ctk.CTkScrollableFrame(
+            self.root,
+            fg_color=PALETTE['bg'],
+            scrollbar_button_color=PALETTE['border'],
+            scrollbar_button_hover_color=PALETTE['accent'],
         )
-
-        self.scrollable_frame.bind("<Configure>", self._on_frame_configure)
-        self.canvas.bind("<Configure>", self._on_canvas_configure)
-
+        self.scrollable_frame.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        self.canvas = self.scrollable_frame._parent_canvas
         self._bind_mousewheel()
         return self.scrollable_frame
-
-    def _on_frame_configure(self, event):
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-
-    def _on_canvas_configure(self, event):
-        canvas_width = event.width
-        self.canvas.itemconfig(self.canvas_window, width=canvas_width)
 
     def _is_inner_scrollable(self, widget):
         """Return True if mouse is over an inner scrollable widget or Combobox dropdown."""
@@ -776,21 +769,37 @@ class PomodoroApp:
 
         ctrl = tk.Frame(tc, bg=PALETTE['card'])
         ctrl.grid(row=2, column=0, pady=(0, 8))
-        self.start_btn = ttk.Button(ctrl, text="▶  Start",
-                                    style='Accent.TButton',
-                                    command=self.start_timer)
+        self.start_btn = ctk.CTkButton(
+            ctrl, text="▶  Start", width=96, height=34, corner_radius=18,
+            fg_color=PALETTE['accent'], hover_color=PALETTE['accent_hover'],
+            font=('Helvetica Neue', 12, 'bold'),
+            command=self.start_timer,
+        )
         self.start_btn.pack(side='left', padx=4)
-        self.pause_btn = ttk.Button(ctrl, text="⏸  Pause",
-                                    command=self.pause_timer,
-                                    state='disabled')
+        self.pause_btn = ctk.CTkButton(
+            ctrl, text="⏸  Pause", width=96, height=34, corner_radius=18,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            border_width=1, border_color=PALETTE['border'],
+            font=('Helvetica Neue', 12, 'bold'),
+            command=self.pause_timer, state='disabled',
+        )
         self.pause_btn.pack(side='left', padx=4)
-        self.reset_btn = ttk.Button(ctrl, text="⟳  Reset",
-                                    style='Ghost.TButton',
-                                    command=self.reset_timer)
+        self.reset_btn = ctk.CTkButton(
+            ctrl, text="⟳  Reset", width=90, height=34, corner_radius=18,
+            fg_color='transparent', hover_color=PALETTE['card_hover'],
+            border_width=1, border_color=PALETTE['border'],
+            text_color=PALETTE['text_muted'],
+            font=('Helvetica Neue', 12),
+            command=self.reset_timer,
+        )
         self.reset_btn.pack(side='left', padx=4)
-        ttk.Button(ctrl, text="⚙", width=3,
-                   style='Ghost.TButton',
-                   command=self.open_settings_dialog).pack(side='left', padx=4)
+        ctk.CTkButton(
+            ctrl, text="⚙", width=36, height=34, corner_radius=17,
+            fg_color='transparent', hover_color=PALETTE['card_hover'],
+            border_width=1, border_color=PALETTE['border'],
+            text_color=PALETTE['text_muted'],
+            command=self.open_settings_dialog,
+        ).pack(side='left', padx=4)
 
         # Daily progress row
         daily = tk.Frame(tc, bg=PALETTE['card'])
@@ -868,21 +877,29 @@ class PomodoroApp:
             current = self.type_var.get()
             for stype, btn in self._type_pills.items():
                 if stype == current:
-                    btn.config(bg=PALETTE['accent'], fg='white',
-                               activebackground=PALETTE['accent_hover'])
+                    btn.configure(
+                        fg_color=PALETTE['accent'],
+                        hover_color=PALETTE['accent_hover'],
+                        text_color='white',
+                        border_color=PALETTE['accent'],
+                    )
                 else:
-                    btn.config(bg=PALETTE['card_hover'], fg=PALETTE['text_muted'],
-                               activebackground=PALETTE['border'])
+                    btn.configure(
+                        fg_color=PALETTE['card_hover'],
+                        hover_color=PALETTE['border'],
+                        text_color=PALETTE['text_muted'],
+                        border_color=PALETTE['border'],
+                    )
 
         for idx, stype in enumerate(SESSION_TYPES):
-            btn = tk.Button(
+            btn = ctk.CTkButton(
                 pills_wrap, text=stype.capitalize(),
-                font=('Helvetica Neue', 9, 'bold'),
-                relief='flat', bd=0, padx=10, pady=5, cursor='hand2',
-                activeforeground='white',
-                command=lambda s=stype: self.type_var.set(s)
+                width=0, height=28, corner_radius=14,
+                border_width=1,
+                font=('Helvetica Neue', 11, 'bold'),
+                command=lambda s=stype: self.type_var.set(s),
             )
-            btn.pack(side='left', padx=(0, 5), pady=2)
+            btn.pack(side='left', padx=(0, 6), pady=2)
             self._type_pills[stype] = btn
 
         self.type_var.trace_add('write', _refresh_type_pills)
@@ -905,12 +922,12 @@ class PomodoroApp:
                           row=3, column=0, sticky='nsew', pady=(0, 0))
         nc.columnconfigure(0, weight=1)
         nc.rowconfigure(0, weight=1)
-        self.notes_text = scrolledtext.ScrolledText(
-            nc, height=8, wrap='word',
-            bg=PALETTE['card_hover'], fg=PALETTE['text'],
-            insertbackground=PALETTE['text'],
-            selectbackground=PALETTE['accent'], selectforeground='white',
-            relief='flat', borderwidth=0, padx=10, pady=8)
+        self.notes_text = ctk.CTkTextbox(
+            nc, height=150, wrap='word',
+            corner_radius=10, border_width=1, border_color=PALETTE['border'],
+            fg_color=PALETTE['card_hover'], text_color=PALETTE['text'],
+            font=('Helvetica Neue', 12),
+        )
         self.notes_text.grid(row=0, column=0, sticky='nsew')
 
         # ==============================================================
@@ -2653,8 +2670,8 @@ class PomodoroApp:
         # ----- If resuming from pause -----
         if self.paused:
             self.paused = False
-            self.pause_btn.config(text="Pause")
-            self.start_btn.config(state=tk.DISABLED)
+            self.pause_btn.configure(text="⏸  Pause")
+            self.start_btn.configure(state=tk.DISABLED)
             self.timer_running = True
             self.update_timer()
             self.save_state()
@@ -2675,8 +2692,8 @@ class PomodoroApp:
         self.remaining_seconds = minutes * 60
         self.timer_running = True
         self.paused = False
-        self.start_btn.config(state=tk.DISABLED)
-        self.pause_btn.config(state=tk.NORMAL, text="Pause")
+        self.start_btn.configure(state=tk.DISABLED)
+        self.pause_btn.configure(state=tk.NORMAL, text="⏸  Pause")
         self.update_display()
         self.update_timer()
         self.save_state()
@@ -2698,8 +2715,8 @@ class PomodoroApp:
         if self.timer_running and not self.paused:
             # Pausing
             self.paused = True
-            self.pause_btn.config(text="Resume")
-            self.start_btn.config(state=tk.NORMAL)
+            self.pause_btn.configure(text="▶  Resume")
+            self.start_btn.configure(state=tk.NORMAL)
             self.pause_start_time = datetime.now()   # record pause start
             self.save_state()
         elif self.paused:
@@ -2710,8 +2727,8 @@ class PomodoroApp:
                 self.pauses.append((self.pause_start_time, pause_end, duration))
                 self.pause_start_time = None
             self.paused = False
-            self.pause_btn.config(text="Pause")
-            self.start_btn.config(state=tk.DISABLED)
+            self.pause_btn.configure(text="⏸  Pause")
+            self.start_btn.configure(state=tk.DISABLED)
             self.timer_running = True
             self.save_state()
             self.update_timer()
@@ -2726,8 +2743,8 @@ class PomodoroApp:
 
         self.timer_running = False
         self.paused = False
-        self.start_btn.config(state=tk.NORMAL)
-        self.pause_btn.config(state=tk.DISABLED, text="Pause")
+        self.start_btn.configure(state=tk.NORMAL)
+        self.pause_btn.configure(state=tk.DISABLED, text="⏸  Pause")
         self.current_phase = "work"
         self.remaining_seconds = self.config["work_min"] * 60
         self.phase_label.config(text="Work")
@@ -3542,8 +3559,8 @@ class PomodoroApp:
             # Set timer as paused (ready to resume when user clicks Start)
             self.paused = True
             self.timer_running = False
-            self.start_btn.config(state=tk.NORMAL)
-            self.pause_btn.config(state=tk.NORMAL, text="Resume")
+            self.start_btn.configure(state=tk.NORMAL)
+            self.pause_btn.configure(state=tk.NORMAL, text="▶  Resume")
 
             messagebox.showinfo("Restored", "Session restored. Click Start to resume.")
         else:
@@ -4152,7 +4169,7 @@ class PomodoroApp:
 
 # ---------- ENTRY POINT ----------
 def main():
-    root = tk.Tk()
+    root = ctk.CTk()
     app = PomodoroApp(root)
     app.run()
 
