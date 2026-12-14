@@ -60,12 +60,13 @@ _DEFAULT_EXPORTS_ROOT = EXPORTS_ROOT
 _DEFAULT_BACKUPS_DIR = os.path.join(PROJECT_ROOT, 'backups')
 
 _EXPORT_CATEGORIES = {
-    'questions': os.path.join(EXPORTS_ROOT, 'questions'),
-    'lectures':  os.path.join(EXPORTS_ROOT, 'lectures'),
-    'facebook':  os.path.join(EXPORTS_ROOT, 'facebook'),
-    'syllabus':  os.path.join(EXPORTS_ROOT, 'syllabus'),
-    'exams':     os.path.join(EXPORTS_ROOT, 'exams'),
-    'pomodoro':  os.path.join(EXPORTS_ROOT, 'pomodoro'),
+    'questions':       os.path.join(EXPORTS_ROOT, 'questions'),
+    'lectures':        os.path.join(EXPORTS_ROOT, 'lectures'),
+    'facebook':        os.path.join(EXPORTS_ROOT, 'facebook'),
+    'syllabus':        os.path.join(EXPORTS_ROOT, 'syllabus'),
+    'exams':           os.path.join(EXPORTS_ROOT, 'exams'),
+    'pomodoro':        os.path.join(EXPORTS_ROOT, 'pomodoro'),
+    'study_timetable': os.path.join(EXPORTS_ROOT, 'study_timetable'),
 }
 
 
@@ -98,6 +99,11 @@ def get_backups_dir():
     return _cfg_path("backups_dir", _DEFAULT_BACKUPS_DIR)
 
 
+def get_export_dir(category='questions'):
+    default_dir = os.path.join(get_exports_root(), category)
+    return _cfg_path(f"exports_{category}_dir", default_dir)
+
+
 def refresh_paths():
     """Sync module-level path constants from app_config."""
     global ROOT_DIR, TRASH_DIR, DOWNLOAD_DIR, EXPORTS_ROOT
@@ -106,7 +112,7 @@ def refresh_paths():
     DOWNLOAD_DIR = get_download_dir()
     EXPORTS_ROOT = get_exports_root()
     for cat in list(_EXPORT_CATEGORIES.keys()):
-        _EXPORT_CATEGORIES[cat] = os.path.join(EXPORTS_ROOT, cat)
+        _EXPORT_CATEGORIES[cat] = get_export_dir(cat)
 
 
 def resolve_export_path(filename, category='questions'):

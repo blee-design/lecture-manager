@@ -1600,7 +1600,7 @@ def main():
                         print_colored(f"[✓] Active plan set to '{new_p}'.", COLORS.GREEN)
 
             elif ch == '7':
-                mode = input(f"1. Full backup → backups/   2. Current plan ('{plan}') → exports/pomodoro/  [1]: ").strip() or "1"
+                mode = input(f"1. Full backup (ALL plans)   2. Current plan ('{plan}')  [1]: ").strip() or "1"
                 target = None if mode == "1" else plan
                 default_path = sp.get_default_export_path(plan_name=target)
                 path = input(f"Save to file [{default_path}]: ").strip() or default_path
@@ -1611,7 +1611,7 @@ def main():
                     print_colored(f"[!] Export failed: {e}", COLORS.RED)
 
             elif ch == '8':
-                path = input("JSON path (bare name searches exports/pomodoro/ & backups/): ").strip()
+                path = input("JSON path (bare name searches exports/study_timetable/): ").strip()
                 if not path:
                     continue
                 replace = input("Replace existing slots in imported plan(s)? (y/N): ").strip().lower() == 'y'

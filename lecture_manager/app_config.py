@@ -58,6 +58,20 @@ DEFAULT_SETTINGS = [
      "Base exports directory (blank = <project>/exports)"),
     ("backups_dir", "", "Media & Paths", "str",
      "Full backups directory (blank = <project>/backups)"),
+    ("exports_study_timetable_dir", "", "Media & Paths", "str",
+     "Study Timetable exports/backups directory (blank = <exports_dir>/study_timetable)"),
+    ("exports_pomodoro_dir", "", "Media & Paths", "str",
+     "Pomodoro exports directory (blank = <exports_dir>/pomodoro)"),
+    ("exports_questions_dir", "", "Media & Paths", "str",
+     "Question Bank exports directory (blank = <exports_dir>/questions)"),
+    ("exports_lectures_dir", "", "Media & Paths", "str",
+     "Lectures exports directory (blank = <exports_dir>/lectures)"),
+    ("exports_syllabus_dir", "", "Media & Paths", "str",
+     "Syllabus exports directory (blank = <exports_dir>/syllabus)"),
+    ("exports_exams_dir", "", "Media & Paths", "str",
+     "Exam PDF/XML exports directory (blank = <exports_dir>/exams)"),
+    ("exports_facebook_dir", "", "Media & Paths", "str",
+     "Facebook exports directory (blank = <exports_dir>/facebook)"),
     ("youtube_upload_chunk_mb", 8, "Media & Paths", "int",
      "YouTube resumable upload chunk size in MB (2-4 = smoother progress, 8+ = fewer API calls)"),
 ]
@@ -161,7 +175,12 @@ def set_setting(key, value):
     cur.close()
     conn.close()
     _CACHE[key] = _cast_value(raw, vtype)
-    if key in ("root_dir", "trash_dir", "download_dir", "exports_dir", "backups_dir"):
+    if key in (
+        "root_dir", "trash_dir", "download_dir", "exports_dir", "backups_dir",
+        "exports_study_timetable_dir", "exports_pomodoro_dir", "exports_questions_dir",
+        "exports_lectures_dir", "exports_syllabus_dir", "exports_exams_dir",
+        "exports_facebook_dir",
+    ):
         try:
             from .utils import refresh_paths
             refresh_paths()
