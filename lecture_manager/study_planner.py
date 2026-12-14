@@ -450,7 +450,8 @@ def update_slot(slot_id, **fields):
     allowed = {
         "plan_name", "title", "day_of_week", "specific_date",
         "start_time", "duration_min", "end_time",
-        "session_type", "syllabus_key", "subject_id", "subject_name",
+        "session_type", "syllabus_key", "paper_key", "paper_name", "syllabus_code",
+        "subject_id", "subject_name", "chapter_id", "chapter_name",
         "task_id", "task_title", "work_min", "short_break_min", "long_break_min",
         "is_active",
     }

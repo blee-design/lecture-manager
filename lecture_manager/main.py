@@ -1410,7 +1410,7 @@ def main():
             print("  2. 📆 View weekly timetable (Sun–Sat)")
             print("  3. ➕ Add timetable slot (auto-chained)")
             print("  4. 📋 Copy day routine (e.g. Sun → Mon–Fri)")
-            print("  5. 🔄 Toggle slot active / Delete slot")
+            print("  5. ✏️ Edit / Toggle / Delete slot")
             print("  6. 🔧 Toggle autoload ON/OFF or switch plan")
             print("  7. 📤 Export timetable / Full backup (JSON)")
             print("  8. 📥 Import timetable / Restore backup (JSON)")
@@ -1582,15 +1582,59 @@ def main():
                 if not sid_in.isdigit():
                     continue
                 sid = int(sid_in)
-                act = input("1. Toggle active/paused   2. Delete   [1]: ").strip() or "1"
-                if act == '2':
+                act = input("1. Edit slot   2. Toggle active/paused   3. Delete   [1]: ").strip() or "1"
+                if act == '3':
                     if sp.delete_slot(sid):
                         print_colored(f"[✓] Deleted slot #{sid}.", COLORS.GREEN)
                     else:
                         print_colored("[!] Slot not found.", COLORS.RED)
-                else:
+                elif act == '2':
                     sp.toggle_slot(sid)
                     print_colored(f"[✓] Toggled slot #{sid}.", COLORS.GREEN)
+                else:
+                    cur_slot = next((s for s in sp.list_slots(plan_name=plan, include_inactive=True) if s["id"] == sid), None)
+                    if not cur_slot:
+                        print_colored("[!] Slot not found.", COLORS.RED)
+                        continue
+                    print("Leave blank to keep current value:")
+                    fields = {}
+                    d_in = input(f"Day 0=Sun..6=Sat or 'daily' [{cur_slot['day_label']}]: ").strip()
+                    if d_in:
+                        fields["day_of_week"] = sp.parse_day(d_in)
+                    st_in = input(f"Start HH:MM [{cur_slot['start_str']}]: ").strip()
+                    if st_in:
+                        fields["start_time"] = st_in
+                    dur_in = input(f"Duration min [{cur_slot['duration_min']}]: ").strip()
+                    if dur_in.isdigit():
+                        fields["duration_min"] = int(dur_in)
+                    tp_in = input(f"Session type [{cur_slot['session_type']}]: ").strip()
+                    if tp_in:
+                        fields["session_type"] = tp_in
+                    code_in = input(f"Syllabus code [{cur_slot.get('syllabus_code') or ''}]: ").strip()
+                    if code_in and cur_slot.get("syllabus_key"):
+                        res = sp.resolve_syllabus_code(cur_slot["syllabus_key"], code_in)
+                        if res:
+                            fields.update({
+                                "paper_key": res.get("paper_key"),
+                                "paper_name": res.get("paper_name"),
+                                "syllabus_code": res.get("syllabus_code"),
+                                "subject_id": res.get("subject_id"),
+                                "subject_name": res.get("subject_name"),
+                                "chapter_id": res.get("chapter_id"),
+                                "chapter_name": res.get("chapter_name"),
+                            })
+                            print_colored(f"  [✓] Resolved: {res.get('paper_name')} · {res.get('subject_name')} [{res.get('syllabus_code')} {res.get('chapter_name') or ''}]", COLORS.GREEN)
+                    t_in = input(f"Title [{cur_slot.get('title') or ''}]: ").strip()
+                    if t_in:
+                        fields["title"] = t_in
+                    tk_in = input(f"Task [{cur_slot.get('task_display') or ''}]: ").strip()
+                    if tk_in:
+                        fields["task_title"] = tk_in
+                    if fields:
+                        sp.update_slot(sid, **fields)
+                        print_colored(f"[✓] Updated slot #{sid}.", COLORS.GREEN)
+                    else:
+                        print_colored("[i] No changes made.", COLORS.YELLOW)
 
             elif ch == '6':
                 print(f"\n1. Toggle Autoload (currently {'ON' if enabled else 'OFF'})")
