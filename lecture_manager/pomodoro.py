@@ -671,19 +671,63 @@ class PomodoroApp:
         return False
 
     def _bind_mousewheel(self):
+        self._scroll_pending = 0
+        self._scroll_job = None
+        try:
+            self.canvas.configure(yscrollincrement=2)
+        except Exception:
+            pass
+
+        # Clear any built-in CTkScrollableFrame wheel bindings on the frame/canvas
+        for w in (self.scrollable_frame,
+                  getattr(self.scrollable_frame, '_parent_frame', None),
+                  self.canvas):
+            if w is not None:
+                for seq in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
+                    try:
+                        w.unbind(seq)
+                    except Exception:
+                        pass
+
         self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
         self.canvas.bind_all("<Button-4>", lambda e: self._on_linux_scroll(e, -1))
         self.canvas.bind_all("<Button-5>", lambda e: self._on_linux_scroll(e, 1))
 
+    def _queue_smooth_scroll(self, units):
+        self._scroll_pending = getattr(self, '_scroll_pending', 0) + units
+        if getattr(self, '_scroll_job', None) is None:
+            self._smooth_scroll_tick()
+
+    def _smooth_scroll_tick(self):
+        pending = getattr(self, '_scroll_pending', 0)
+        if abs(pending) < 1:
+            self._scroll_pending = 0
+            self._scroll_job = None
+            return
+        step = int(pending * 0.28)
+        if step == 0:
+            step = 1 if pending > 0 else -1
+        self._scroll_pending -= step
+        try:
+            self.canvas.yview_scroll(step, "units")
+        except Exception:
+            self._scroll_pending = 0
+            self._scroll_job = None
+            return
+        self._scroll_job = self.root.after(12, self._smooth_scroll_tick)
+
     def _on_linux_scroll(self, event, direction):
         if self._is_inner_scrollable(event.widget):
             return
-        self.canvas.yview_scroll(direction * 3, "units")
+        self._queue_smooth_scroll(direction * 18)  # 36px eased per notch
+        return "break"
 
     def _on_mousewheel(self, event):
         if self._is_inner_scrollable(event.widget):
             return
-        self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        delta = -1 * (event.delta / 120) if abs(event.delta) >= 120 else (-1 if event.delta > 0 else 1)
+        self._queue_smooth_scroll(int(delta * 18))
+        return "break"
 
     def build_ui(self):
         # Fix Ctrl+A (Select All) across all Text and Entry widgets on Linux
