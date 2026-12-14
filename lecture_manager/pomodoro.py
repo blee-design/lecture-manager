@@ -2932,8 +2932,8 @@ class PomodoroApp:
 
     def timer_complete(self):
         self.timer_running = False
-        self.start_btn.config(state=tk.NORMAL)
-        self.pause_btn.config(state=tk.DISABLED, text="Pause")
+        self.start_btn.configure(state=tk.NORMAL)
+        self.pause_btn.configure(state=tk.DISABLED, text="Pause")
 
         # Beep (ignore errors)
         try:
