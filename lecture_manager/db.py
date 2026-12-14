@@ -18,7 +18,7 @@ TABLE_NAME = 'youtube_lectures'
 #  Users never touch this. It runs on startup and skips itself
 #  when the DB is already current.
 # =============================================================
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # Populated below, after the migration functions are defined.
 MIGRATIONS = []
@@ -38,6 +38,7 @@ _APP_TABLES = [
     'facebook_entries',
     'pomodoro_settings', 'pomodoro_tasks', 'pomodoro_log',
     'pomodoro_state', 'pomodoro_badges', 'user_badges', 'pomodoro_pauses',
+    'study_timetable',
     'subjects', 'chapters', 'papers', 'syllabi', 'passages',
     'questions', 'question_options', 'question_matching_pairs', 'question_hints',
     'oauth_credentials',
@@ -1250,6 +1251,47 @@ def _baseline_migration_v1(cursor):
         except mysql.connector.Error as e:
             print_colored(f"[!] Could not add unique index: {e}", COLORS.RED)
             print_colored("[i] You may have duplicate badge entries. Run: DELETE u1 FROM user_badges u1 INNER JOIN user_badges u2 WHERE u1.id > u2.id AND u1.badge_name = u2.badge_name;", COLORS.YELLOW)
+
+    # ---- Study Timetable table (0=Sunday .. 6=Saturday) ----
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS study_timetable (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        plan_name VARCHAR(100) NOT NULL DEFAULT 'Default',
+        title VARCHAR(150) NULL,
+        day_of_week TINYINT NULL,          -- 0=Sun, 1=Mon, ..., 6=Sat (NULL=daily)
+        specific_date DATE NULL,           -- optional one-off date override
+        start_time TIME NOT NULL,
+        duration_min INT NOT NULL DEFAULT 60,
+        end_time TIME NOT NULL,
+
+        session_type VARCHAR(50) NOT NULL DEFAULT 'study',
+        syllabus_key VARCHAR(100) NULL,
+        subject_id INT NULL,
+        subject_name VARCHAR(255) NULL,
+        task_id INT NULL,
+        task_title VARCHAR(255) NULL,
+        work_min INT NULL,
+        short_break_min INT NULL,
+        long_break_min INT NULL,
+
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_plan_day (plan_name, day_of_week, start_time),
+        INDEX idx_specific_date (specific_date, start_time),
+        FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES pomodoro_tasks(id) ON DELETE SET NULL
+    ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    """)
+
+    cursor.execute("SHOW COLUMNS FROM pomodoro_log LIKE 'timetable_slot_id'")
+    if not cursor.fetchone():
+        cursor.execute("ALTER TABLE pomodoro_log ADD COLUMN timetable_slot_id INT NULL")
+        cursor.execute(
+            "ALTER TABLE pomodoro_log ADD FOREIGN KEY (timetable_slot_id) "
+            "REFERENCES study_timetable(id) ON DELETE SET NULL"
+        )
+        print_colored("[✓] Added 'timetable_slot_id' column to pomodoro_log.", COLORS.GREEN)
         # ---- Fix duplicate transcriptions (one-time cleanup) ----
         try:
             cursor.execute("""
@@ -1803,9 +1845,50 @@ def _v7_sim_brand_varchar(cursor):
         print_colored("[✓] Widened sim_details.brand from ENUM to VARCHAR(50).", COLORS.GREEN)
 
 
+def _v8_study_timetable(cursor):
+    """v8 — create study_timetable and link pomodoro_log.timetable_slot_id."""
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS study_timetable (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        plan_name VARCHAR(100) NOT NULL DEFAULT 'Default',
+        title VARCHAR(150) NULL,
+        day_of_week TINYINT NULL,
+        specific_date DATE NULL,
+        start_time TIME NOT NULL,
+        duration_min INT NOT NULL DEFAULT 60,
+        end_time TIME NOT NULL,
+        session_type VARCHAR(50) NOT NULL DEFAULT 'study',
+        syllabus_key VARCHAR(100) NULL,
+        subject_id INT NULL,
+        subject_name VARCHAR(255) NULL,
+        task_id INT NULL,
+        task_title VARCHAR(255) NULL,
+        work_min INT NULL,
+        short_break_min INT NULL,
+        long_break_min INT NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_plan_day (plan_name, day_of_week, start_time),
+        INDEX idx_specific_date (specific_date, start_time),
+        FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE SET NULL,
+        FOREIGN KEY (task_id) REFERENCES pomodoro_tasks(id) ON DELETE SET NULL
+    ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    """)
+    cursor.execute("SHOW COLUMNS FROM pomodoro_log LIKE 'timetable_slot_id'")
+    if not cursor.fetchone():
+        cursor.execute("ALTER TABLE pomodoro_log ADD COLUMN timetable_slot_id INT NULL")
+        cursor.execute(
+            "ALTER TABLE pomodoro_log ADD FOREIGN KEY (timetable_slot_id) "
+            "REFERENCES study_timetable(id) ON DELETE SET NULL"
+        )
+        print_colored("[✓] Added 'timetable_slot_id' column to pomodoro_log.", COLORS.GREEN)
+
+
 MIGRATIONS.append((5, "chapter_to_topic", _v5_chapter_to_topic))
 MIGRATIONS.append((6, "youtube_synced_title", _v6_youtube_synced_title))
 MIGRATIONS.append((7, "sim_brand_varchar", _v7_sim_brand_varchar))
+MIGRATIONS.append((8, "study_timetable", _v8_study_timetable))
 
 def ensure_subjects_populated():
     from .syllabus_config import is_configured
