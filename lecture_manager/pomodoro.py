@@ -3965,9 +3965,10 @@ class PomodoroApp:
                 messagebox.showerror("Export Failed", str(e), parent=win)
 
         def _import_backup():
-            os.makedirs(sp.EXPORTS_DIR, exist_ok=True)
+            edir = sp._exports_dir()
+            os.makedirs(edir, exist_ok=True)
             path = filedialog.askopenfilename(
-                parent=win, initialdir=sp.EXPORTS_DIR,
+                parent=win, initialdir=edir,
                 filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
             )
             if not path:
