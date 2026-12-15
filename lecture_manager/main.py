@@ -1429,22 +1429,55 @@ def main():
                 task_part = f" | Task: {s['task_display']}" if s.get("task_display") else ""
                 return f"{meta}{code_part}{chap_part}{task_part}"
 
-            def _pick_subject_for_syllabus(skey):
+            def _pick_paper_for_syllabus(skey):
                 conn = get_connection()
                 cur = conn.cursor(dictionary=True)
                 cur.execute("""
-                    SELECT s.id, s.name, p.paper_key, p.display_name AS paper_name
-                    FROM subjects s
-                    JOIN papers p ON p.paper_key = s.paper
+                    SELECT p.paper_key, p.display_name AS paper_name
+                    FROM papers p
                     JOIN syllabi sy ON sy.id = p.syllabus_id
-                    WHERE s.active = 1 AND sy.syllabus_key = %s
-                    ORDER BY p.display_order, s.chapter, s.name
+                    WHERE p.active = 1 AND sy.syllabus_key = %s
+                    ORDER BY p.display_order, p.display_name
                 """, (skey,))
+                papers = cur.fetchall()
+                cur.close()
+                conn.close()
+                if not papers:
+                    return None
+                print("\nPapers:")
+                for i, p in enumerate(papers, 1):
+                    print(f"  {i}. {p['paper_name']}")
+                p_in = input("Pick paper # (blank to keep/auto): ").strip()
+                if p_in.isdigit() and 1 <= int(p_in) <= len(papers):
+                    return papers[int(p_in) - 1]
+                return None
+
+            def _pick_subject_for_syllabus(skey, paper_key=None):
+                conn = get_connection()
+                cur = conn.cursor(dictionary=True)
+                if paper_key:
+                    cur.execute("""
+                        SELECT s.id, s.name, p.paper_key, p.display_name AS paper_name
+                        FROM subjects s
+                        JOIN papers p ON p.paper_key = s.paper
+                        JOIN syllabi sy ON sy.id = p.syllabus_id
+                        WHERE s.active = 1 AND sy.syllabus_key = %s AND p.paper_key = %s
+                        ORDER BY s.chapter, s.name
+                    """, (skey, paper_key))
+                else:
+                    cur.execute("""
+                        SELECT s.id, s.name, p.paper_key, p.display_name AS paper_name
+                        FROM subjects s
+                        JOIN papers p ON p.paper_key = s.paper
+                        JOIN syllabi sy ON sy.id = p.syllabus_id
+                        WHERE s.active = 1 AND sy.syllabus_key = %s
+                        ORDER BY p.display_order, s.chapter, s.name
+                    """, (skey,))
                 subs = cur.fetchall()
                 cur.close()
                 conn.close()
                 if not subs:
-                    print_colored("  [i] No active subjects found in this syllabus.", COLORS.YELLOW)
+                    print_colored("  [i] No active subjects found.", COLORS.YELLOW)
                     return None
                 print("\nSubjects:")
                 for i, sub in enumerate(subs, 1):
@@ -1573,8 +1606,12 @@ def main():
                     sy_in = input("Pick syllabus # (blank to skip): ").strip()
                     if sy_in.isdigit() and 1 <= int(sy_in) <= len(syllabi):
                         syllabus_key = syllabi[int(sy_in) - 1]["syllabus_key"]
-                        code_in = input("Syllabus code (e.g. P1-01.04 or 01.04, blank to pick manually): ").strip()
-                        resolved = sp.resolve_syllabus_code(syllabus_key, code_in) if code_in else {}
+                        picked_paper = _pick_paper_for_syllabus(syllabus_key)
+                        if picked_paper:
+                            paper_key = picked_paper["paper_key"]
+                            paper_name = picked_paper["paper_name"]
+                        code_in = input("Syllabus code (e.g. P1-01.04 or 01.04, blank to pick subject): ").strip()
+                        resolved = sp.resolve_syllabus_code(syllabus_key, code_in, paper_key=paper_key) if code_in else {}
                         if resolved:
                             print_colored(
                                 f"  [✓] Resolved: {resolved.get('paper_name', '')} · "
@@ -1589,7 +1626,7 @@ def main():
                         else:
                             if code_in:
                                 print_colored(f"  [!] Code '{code_in}' not found — pick a subject manually:", COLORS.YELLOW)
-                            picked_sub = _pick_subject_for_syllabus(syllabus_key)
+                            picked_sub = _pick_subject_for_syllabus(syllabus_key, paper_key=paper_key)
                             if picked_sub:
                                 paper_key = picked_sub["paper_key"]
                                 paper_name = picked_sub["paper_name"]
@@ -1694,21 +1731,17 @@ def main():
                                 fields["syllabus_key"] = target_skey
 
                     if target_skey:
-                        cur_sub_lbl = f"{cur_slot.get('paper_display') or ''} · {cur_slot.get('subject_display') or '(none)'}".strip(" ·")
-                        if input(f"Change Paper/Subject manually? [{cur_sub_lbl}] (y/N): ").strip().lower() == 'y':
-                            picked_sub = _pick_subject_for_syllabus(target_skey)
-                            if picked_sub:
+                        cur_p_lbl = cur_slot.get("paper_display") or "(none)"
+                        if input(f"Change paper? [{cur_p_lbl}] (y/N): ").strip().lower() == 'y':
+                            picked_paper = _pick_paper_for_syllabus(target_skey)
+                            if picked_paper:
                                 fields.update({
-                                    "paper_key": picked_sub["paper_key"],
-                                    "paper_name": picked_sub["paper_name"],
-                                    "subject_id": picked_sub["id"],
-                                    "subject_name": picked_sub["name"],
-                                    "syllabus_code": None,
-                                    "chapter_id": None,
-                                    "chapter_name": None,
+                                    "paper_key": picked_paper["paper_key"],
+                                    "paper_name": picked_paper["paper_name"],
                                 })
 
                     code_in = input(f"Syllabus code [{cur_slot.get('syllabus_code') or ''}] ('clear' to remove): ").strip()
+                    resolved_ok = False
                     if code_in.lower() == "clear":
                         fields.update({"syllabus_code": None, "chapter_id": None, "chapter_name": None})
                     elif code_in and target_skey:
@@ -1726,6 +1759,7 @@ def main():
                                 "chapter_id": res.get("chapter_id"),
                                 "chapter_name": res.get("chapter_name"),
                             })
+                            resolved_ok = True
                             print_colored(
                                 f"  [✓] Resolved: {res.get('paper_name')} · {res.get('subject_name')} "
                                 f"[{res.get('syllabus_code')} {res.get('chapter_name') or ''}]",
@@ -1733,6 +1767,22 @@ def main():
                             )
                         else:
                             print_colored(f"  [!] Code '{code_in}' not found in syllabus '{target_skey}'.", COLORS.YELLOW)
+
+                    if not resolved_ok and target_skey:
+                        cur_sub_lbl = cur_slot.get("subject_display") or "(none)"
+                        if input(f"Change subject manually? [{cur_sub_lbl}] (y/N): ").strip().lower() == 'y':
+                            cur_pkey = fields.get("paper_key", cur_slot.get("paper_key"))
+                            picked_sub = _pick_subject_for_syllabus(target_skey, paper_key=cur_pkey)
+                            if picked_sub:
+                                fields.update({
+                                    "paper_key": picked_sub["paper_key"],
+                                    "paper_name": picked_sub["paper_name"],
+                                    "subject_id": picked_sub["id"],
+                                    "subject_name": picked_sub["name"],
+                                    "syllabus_code": None,
+                                    "chapter_id": None,
+                                    "chapter_name": None,
+                                })
 
                     t_in = input(f"Title [{cur_slot.get('title') or ''}] ('clear' to remove): ").strip()
                     if t_in.lower() == "clear":
