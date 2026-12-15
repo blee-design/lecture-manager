@@ -6079,6 +6079,48 @@ def import_questions_csv():
     print(f"  ⏱️  Time    : {elapsed:.2f}s")
     print("═" * 50)
 
+def _print_export_progress_line(idx, total, row):
+    qid = row.get('id') or '?'
+    q_type = row.get('type') or 'essay'
+    qno = row.get('question_number') or '?'
+    qdate = str(row.get('question_date') or '          ')[:10]
+    preview = _short_preview(
+        row.get('nepali_transcription')
+        or row.get('english_transcription')
+        or row.get('text') or '',
+        42,
+    )
+    marker = ' 📖' if row.get('passage_id') else ''
+    print(f"  [{idx:>3}/{total}]  ID {str(qid):>5}  {qdate:<10}  Q{str(qno):<4}  {q_type:<11}  {preview}{marker}")
+
+
+def _print_export_summary_box(fmt_label, rows, filename, elapsed, passages_count=0):
+    from collections import Counter
+    file_size = os.path.getsize(filename) / 1024
+    type_counts = Counter((r.get('type') or 'essay') for r in rows if r)
+    breakdown = ", ".join(f"{t}: {c}" for t, c in sorted(type_counts.items()))
+    print("\n" + "─" * 56)
+    print_colored(f"  [✓] {fmt_label} Export Complete", COLORS.GREEN, bold=True)
+    print(f"      File      : {filename}")
+    print(f"      Questions : {len(rows)} ({breakdown})")
+    if passages_count:
+        print(f"      Passages  : {passages_count}")
+    print(f"      Size/Time : {file_size:.2f} KB in {elapsed:.2f}s")
+    print("─" * 56)
+
+
+def _print_import_summary_box(fmt_label, added, updated, no_change, skipped, elapsed):
+    print("\n" + "─" * 56)
+    print_colored(f"  [✓] {fmt_label} Import Complete ({elapsed:.2f}s)", COLORS.GREEN, bold=True)
+    print(
+        f"      Added: {color_text(str(added), COLORS.GREEN)}  |  "
+        f"Updated: {color_text(str(updated), COLORS.BLUE)}  |  "
+        f"Unchanged: {no_change}  |  "
+        f"Skipped: {color_text(str(skipped), COLORS.YELLOW)}"
+    )
+    print("─" * 56)
+
+
 def export_questions_txt(question_ids=None, verbose=True):
     print("\n" + "═" * 50)
     print_colored("  📤 EXPORT TO TXT", COLORS.CYAN, bold=True)
@@ -6100,6 +6142,7 @@ def export_questions_txt(question_ids=None, verbose=True):
         cursor.close()
         conn.close()
     else:
+        print_colored("[i] Fetching questions from database...", COLORS.BLUE)
         rows = get_all_questions()
 
     if not rows:
@@ -6151,6 +6194,10 @@ def export_questions_txt(question_ids=None, verbose=True):
             passage_content[pid] = p['content']
 
     total = len(rows)
+    if verbose:
+        print_colored(f"[i] Exporting {total} questions to {filename}…", COLORS.BLUE)
+    else:
+        print_colored(f"[i] Exporting {total} questions…", COLORS.BLUE)
     import time
     start_time = time.time()
 
@@ -6170,6 +6217,8 @@ def export_questions_txt(question_ids=None, verbose=True):
 
             for idx, q in enumerate(rows, 1):
                 if not q: continue
+                if verbose:
+                    _print_export_progress_line(idx, total, q)
                 q_type = q.get('type', 'essay')
 
                 f.write("---\n")
@@ -6306,9 +6355,7 @@ def export_questions_txt(question_ids=None, verbose=True):
         return
 
     elapsed = time.time() - start_time
-    file_size = os.path.getsize(filename) / 1024
-
-    print_colored(f"\n[✓] Exported {len(rows)} questions to {filename} ({file_size:.2f} KB, {elapsed:.2f}s)", COLORS.GREEN)
+    _print_export_summary_box("TXT", rows, filename, elapsed, passages_count=len(used_passages))
 
 def import_questions_txt():
     print("\n" + "═" * 50)
@@ -6434,6 +6481,8 @@ def import_questions_txt():
         print_colored("[!] Invalid choice. Aborting.", COLORS.RED)
         return
 
+    import time
+    _start = time.time()
     conn = get_connection()
     cursor = conn.cursor()
     added = 0
@@ -6455,24 +6504,24 @@ def import_questions_txt():
         if dup_id:
             if choice == '1':
                 skipped += 1
-                print(f"  [{idx}/{total}] Skipped Q{question_number} (ID: {dup_id})     ")
+                print_colored(f"  [{idx:>3}/{total}] - Skipped Q{question_number} (ID: {dup_id})", COLORS.YELLOW)
                 continue
             elif choice == '2':
                 updates = {k: v for k, v in q.items() if v is not None and k != 'question_date'}
                 if not updates:
-                    print(f"  [{idx}/{total}] Q{question_number} – no fields to update, skipping.")
+                    print_colored(f"  [{idx:>3}/{total}] - Q{question_number} – no fields to update, skipping.", COLORS.YELLOW)
                     skipped += 1
                     continue
 
                 status = update_question(dup_id, **updates)
                 if status == 'updated':
                     updated += 1
-                    print(f"  [{idx}/{total}] Updated Q{question_number} (ID: {dup_id})     ")
+                    print_colored(f"  [{idx:>3}/{total}] ~ Updated Q{question_number} (ID: {dup_id})", COLORS.BLUE)
                 elif status == 'no_change':
                     no_change += 1
-                    print(f"  [{idx}/{total}] Q{question_number} already up-to-date.")
+                    print(f"  [{idx:>3}/{total}] = Q{question_number} (ID: {dup_id}) already up-to-date.")
                 else:
-                    print_colored(f"  [{idx}/{total}] Error updating Q{question_number}: {status}", COLORS.RED)
+                    print_colored(f"  [{idx:>3}/{total}] ! Error updating Q{question_number}: {status}", COLORS.RED)
                     skipped += 1
                 continue
             else:
@@ -6491,17 +6540,17 @@ def import_questions_txt():
                 cursor.execute(sql, values)
                 new_id = cursor.lastrowid
                 added += 1
-                print(f"  [{idx}/{total}] Added Q{question_number} (ID: {new_id})     ")
+                print_colored(f"  [{idx:>3}/{total}] + Added Q{question_number} (ID: {new_id})", COLORS.GREEN)
             except Exception as e:
-                print_colored(f"  [{idx}/{total}] Failed to insert Q{question_number}: {e}", COLORS.RED)
+                print_colored(f"  [{idx:>3}/{total}] ! Failed to insert Q{question_number}: {e}", COLORS.RED)
                 skipped += 1
 
     conn.commit()
     cursor.close()
     conn.close()
-    print(f"\n[✓] Import complete: {added} added, {updated} updated, {no_change} unchanged, {skipped} skipped.")
+    _print_import_summary_box("TXT", added, updated, no_change, skipped, time.time() - _start)
 
-def export_questions_json(question_ids=None):
+def export_questions_json(question_ids=None, verbose=True):
     print("\n" + "═" * 50)
     print_colored("  EXPORT QUESTIONS TO JSON", COLORS.CYAN, bold=True)
     print("═" * 50)
@@ -6523,6 +6572,7 @@ def export_questions_json(question_ids=None):
         cursor.close()
         conn.close()
     else:
+        print_colored("[i] Fetching questions from database...", COLORS.BLUE)
         rows = get_all_questions()
 
     if not rows:
@@ -6539,12 +6589,17 @@ def export_questions_json(question_ids=None):
     filename = resolve_export_path(filename, 'questions')
 
     total = len(rows)
-    print_colored(f"[i] Exporting {total} questions to {filename}…", COLORS.BLUE)
+    if verbose:
+        print_colored(f"[i] Exporting {total} questions to {filename}…", COLORS.BLUE)
+    else:
+        print_colored(f"[i] Exporting {total} questions…", COLORS.BLUE)
     import time
     _start = time.time()
 
     export_data = []
     for idx, row in enumerate(rows, 1):
+        if verbose:
+            _print_export_progress_line(idx, total, row)
         clean_row = row.copy()
         clean_row.pop('created_at', None)
         clean_row.pop('updated_at', None)
@@ -6576,10 +6631,7 @@ def export_questions_json(question_ids=None):
     try:
         with open(filename, 'w', encoding='utf-8') as f:
             json.dump(export_data, f, indent=2, ensure_ascii=False)
-        file_size = os.path.getsize(filename) / 1024
-        elapsed = time.time() - _start
-        print_colored(f"[✓] Exported {len(export_data)} questions to {filename} "
-                      f"({file_size:.1f} KB, {elapsed:.2f}s)", COLORS.GREEN)
+        _print_export_summary_box("JSON", rows, filename, time.time() - _start)
     except Exception as e:
         print_colored(f"[!] Export failed: {e}", COLORS.RED)
 
@@ -6631,6 +6683,8 @@ def import_questions_json():
         print_colored("[!] Invalid choice. Aborting.", COLORS.RED)
         return
 
+    import time
+    _start = time.time()
     conn = get_connection()
     cursor = conn.cursor()
     added = 0
@@ -6730,7 +6784,7 @@ def import_questions_json():
     conn.commit()
     cursor.close()
     conn.close()
-    print(f"\n[✓] Import complete: {added} added, {updated} updated, {no_change} unchanged, {skipped} skipped.")
+    _print_import_summary_box("JSON", added, updated, no_change, skipped, time.time() - _start)
 
 # ---------- Chapter browsing ----------
 def get_distinct_chapters():
