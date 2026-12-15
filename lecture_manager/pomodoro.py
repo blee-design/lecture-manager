@@ -459,6 +459,11 @@ class PomodoroApp:
         self._rollover_after_id = None
         self._schedule_day_rollover_check()
 
+        # ---- Auto-refresh timetable every 30s ----
+        self._timetable_after_id = None
+        self._last_timetable_sig = None
+        self._schedule_timetable_sync()
+
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         # ----- AUTOMATIC BADGE REFRESH ON STARTUP -----
@@ -3712,11 +3717,21 @@ class PomodoroApp:
             self.update_task_combo()
             self.sync_timetable_slot(auto=True)
 
+    def _schedule_timetable_sync(self):
+        """Periodically refresh timetable status and auto-apply slot changes every 30s."""
+        if hasattr(self, "root") and self.root.winfo_exists():
+            try:
+                self.sync_timetable_slot(auto=True)
+            except Exception:
+                pass
+            self._timetable_after_id = self.root.after(30_000, self._schedule_timetable_sync)
+
     def sync_timetable_slot(self, auto=True):
         """Sync Pomodoro dropdowns from active Study Timetable slot (never touches notes)."""
         info = sp.get_current_and_next_slot(work_min=self.config.get("work_min", 25))
         if not info["enabled"]:
             self._active_timetable_slot_id = None
+            self._last_timetable_sig = None
             if hasattr(self, "timetable_status_lbl"):
                 self.timetable_status_lbl.config(text="📅 Timetable: Off (enable in Config or Timetable)")
             return
@@ -3735,6 +3750,8 @@ class PomodoroApp:
                 else:
                     self.timetable_status_lbl.config(text=f"📅 Timetable ({info['plan']}): No more slots today")
             if auto or not (nxt and info["within_preview"]):
+                if not auto:
+                    self._last_timetable_sig = None
                 return
             slot = nxt
         else:
@@ -3749,6 +3766,11 @@ class PomodoroApp:
         if auto and (self.timer_running or self.paused):
             return
 
+        sig = (slot["id"], str(slot.get("updated_at") or ""))
+        if auto and sig == getattr(self, "_last_timetable_sig", None):
+            return
+
+        self._last_timetable_sig = sig
         self._apply_timetable_slot(slot)
 
     def _apply_timetable_slot(self, slot):
@@ -4839,6 +4861,14 @@ class PomodoroApp:
             except Exception:
                 pass
             self._rollover_after_id = None
+
+        # 3c. Cancel the timetable auto-sync callback
+        if getattr(self, '_timetable_after_id', None):
+            try:
+                self.root.after_cancel(self._timetable_after_id)
+            except Exception:
+                pass
+            self._timetable_after_id = None
 
         # 4. Save state (if remaining time > 0)
         try:
