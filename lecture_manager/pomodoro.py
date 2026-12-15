@@ -4010,20 +4010,38 @@ class PomodoroApp:
 
             _elbl(9, "Task")
             task_map = {"(None)": None}
-            t_opts = ["(None)"]
-            chosen_t = "(None)"
-            for tk_row in self.tasks:
-                lbl_t = f"[P{tk_row['priority']}] {self._resolve_task_text(tk_row['task_text'])}"
-                t_opts.append(lbl_t)
-                task_map[lbl_t] = (tk_row["id"], tk_row["task_text"])
-                if s.get("task_id") and tk_row["id"] == s["task_id"]:
-                    chosen_t = lbl_t
-            if chosen_t == "(None)" and s.get("task_display"):
-                t_opts.append(s["task_display"])
-                task_map[s["task_display"]] = (None, s["task_display"])
-                chosen_t = s["task_display"]
-            e_task = tk.StringVar(value=chosen_t)
-            ctk.CTkComboBox(card, values=t_opts, variable=e_task, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text']).grid(row=9, column=1, sticky='ew', padx=(0, 14), pady=6)
+            e_task = tk.StringVar(value="(None)")
+            task_cb = ctk.CTkComboBox(card, values=["(None)"], variable=e_task, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+            task_cb.grid(row=9, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            def _sync_edit_tasks(keep_task_id=None, keep_task_disp=None):
+                task_map.clear()
+                task_map["(None)"] = None
+                opts = ["(None)"]
+                sel_subj = None if e_subj.get() == "(None)" else e_subj.get()
+                chosen_t = "(None)"
+                for tk_row in self.tasks:
+                    if tk_row["completed"] and tk_row["id"] != keep_task_id:
+                        continue
+                    raw = tk_row["task_text"]
+                    resolved = self._resolve_task_text(raw)
+                    is_syll_task = raw.startswith("Pretest") or bool(re.match(r'^P\d+-', raw))
+                    if sel_subj and is_syll_task and sel_subj not in resolved and tk_row["id"] != keep_task_id:
+                        continue
+                    lbl_t = f"[P{tk_row['priority']}] {resolved}"
+                    opts.append(lbl_t)
+                    task_map[lbl_t] = (tk_row["id"], raw)
+                    if keep_task_id and tk_row["id"] == keep_task_id:
+                        chosen_t = lbl_t
+                if chosen_t == "(None)" and keep_task_disp:
+                    opts.append(keep_task_disp)
+                    task_map[keep_task_disp] = (None, keep_task_disp)
+                    chosen_t = keep_task_disp
+                task_cb.configure(values=opts)
+                if keep_task_id or keep_task_disp:
+                    e_task.set(chosen_t)
+                elif e_task.get() not in opts:
+                    e_task.set("(None)")
 
             paper_map = {"(None)": None}
             subj_map = {"(None)": None}
@@ -4065,10 +4083,13 @@ class PomodoroApp:
                             chosen_s = r["subject_name"]
                 subj_cb.configure(values=s_opts)
                 e_subj.set(chosen_s)
+                _sync_edit_tasks()
 
             syll_cb.configure(command=lambda _v: _sync_papers())
             paper_cb.configure(command=lambda _v: _sync_subjects())
+            subj_cb.configure(command=lambda _v: _sync_edit_tasks())
             _sync_papers(keep_paper_key=s.get("paper_key"), keep_subj_name=s.get("subject_display"))
+            _sync_edit_tasks(keep_task_id=s.get("task_id"), keep_task_disp=s.get("task_display"))
 
             resolved_extra = {"chapter_id": s.get("chapter_id"), "chapter_name": s.get("chapter_name"), "code_resolved": False}
 

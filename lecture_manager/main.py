@@ -1487,7 +1487,67 @@ def main():
                     return subs[int(sub_in) - 1]
                 return None
 
-            def _prompt_task(current_display=""):
+            def _build_task_cache(skey):
+                cache = {}
+                if not skey:
+                    return cache
+                conn = get_connection()
+                cur = conn.cursor(dictionary=True)
+                cur.execute("""
+                    SELECT p.paper_key FROM papers p
+                    JOIN syllabi sy ON p.syllabus_id = sy.id
+                    WHERE sy.syllabus_key = %s
+                    ORDER BY p.display_order, p.display_name
+                """, (skey,))
+                paper_map = {}
+                pretest_paper = None
+                for i, p in enumerate(cur.fetchall(), 1):
+                    pk = p["paper_key"]
+                    if "pretest" in pk.lower():
+                        pretest_paper = pk
+                    else:
+                        paper_map[i] = pk
+                cur.execute("""
+                    SELECT s.paper, s.chapter AS subj, c.chapter_code AS chap,
+                           s.name AS subj_name, c.name AS chap_name
+                    FROM chapters c
+                    JOIN subjects s ON c.subject_id = s.id
+                    JOIN papers p ON p.paper_key = s.paper
+                    JOIN syllabi sy ON p.syllabus_id = sy.id
+                    WHERE sy.syllabus_key = %s
+                """, (skey,))
+                for r in cur.fetchall():
+                    subj_i = str(int(r["subj"]))
+                    chap_i = str(int(r["chap"]))
+                    lbl = f"({r['subj_name']} - {r['chap_name']})"
+                    if r["paper"] == pretest_paper:
+                        cache[f"Pretest {subj_i}.{chap_i}"] = lbl
+                    else:
+                        for p_num, pk in paper_map.items():
+                            if pk == r["paper"]:
+                                cache[f"P{p_num}-{subj_i}.{chap_i}"] = lbl
+                                break
+                cur.close()
+                conn.close()
+                return cache
+
+            def _resolve_task_display(text, cache):
+                import re
+                t = (text or "").strip()
+                if not t or not cache:
+                    return text
+                m = re.match(r'^P(\d+)-([A-Za-z]*)(\d+)\.(\d+)$', t, re.IGNORECASE)
+                if m:
+                    key = f"P{m.group(1)}-{int(m.group(3))}.{int(m.group(4))}"
+                    return f"{text} {cache[key]}" if key in cache else text
+                pm = re.match(r'^[Pp]retest[\s-]+(\d+)\.(\d+)$', t, re.IGNORECASE)
+                if pm:
+                    key = f"Pretest {int(pm.group(1))}.{int(pm.group(2))}"
+                    return f"{text} {cache[key]}" if key in cache else text
+                return text
+
+            def _prompt_task(current_display="", syllabus_key=None, subject_name=None):
+                import re
                 hint = f" [{current_display}]" if current_display else ""
                 prompt_extra = " (blank=keep, 'clear'=remove, '?'=pick)" if current_display else " (blank=skip, '?'=pick)"
                 val = input(f"Task{hint}{prompt_extra}: ").strip()
@@ -1502,21 +1562,31 @@ def main():
                         SELECT id, task_text, priority FROM pomodoro_tasks
                         WHERE completed = 0
                         ORDER BY CASE priority WHEN 1 THEN 0 WHEN 0 THEN 2 ELSE 1 END, priority, task_text ASC
-                        LIMIT 25
                     """)
-                    tasks = cur.fetchall()
+                    all_tasks = cur.fetchall()
                     cur.close()
                     conn.close()
-                    if not tasks:
-                        print_colored("  [i] No active Pomodoro tasks. Type custom task text instead.", COLORS.YELLOW)
+                    cache = _build_task_cache(syllabus_key)
+                    filtered = []
+                    for tk_row in all_tasks:
+                        raw = tk_row["task_text"]
+                        disp = _resolve_task_display(raw, cache)
+                        is_syll_task = raw.startswith("Pretest") or bool(re.match(r'^P\d+-', raw))
+                        if subject_name and is_syll_task and subject_name not in disp:
+                            continue
+                        filtered.append((tk_row, disp, is_syll_task))
+                    filtered.sort(key=lambda x: (0 if x[2] else 1))
+                    if not filtered:
+                        print_colored("  [i] No matching Pomodoro tasks. Type custom task text instead.", COLORS.YELLOW)
                         txt = input("Task text (blank to skip): ").strip()
                         return (None, txt, True) if txt else (None, None, False)
-                    print("\nActive Pomodoro Tasks:")
-                    for i, tk_row in enumerate(tasks, 1):
-                        print(f"  {i}. [P{tk_row['priority']}] {tk_row['task_text']}")
+                    header = f"\nActive Pomodoro Tasks ({subject_name} + general):" if subject_name else "\nActive Pomodoro Tasks:"
+                    print(header)
+                    for i, (tk_row, disp, _) in enumerate(filtered, 1):
+                        print(f"  {i}. [P{tk_row['priority']}] {disp}")
                     pick = input("Pick task # (blank to cancel): ").strip()
-                    if pick.isdigit() and 1 <= int(pick) <= len(tasks):
-                        chosen = tasks[int(pick) - 1]
+                    if pick.isdigit() and 1 <= int(pick) <= len(filtered):
+                        chosen = filtered[int(pick) - 1][0]
                         return chosen["id"], chosen["task_text"], True
                     return None, None, False
                 return None, val, True
@@ -1634,7 +1704,7 @@ def main():
                                 subject_name = picked_sub["name"]
 
                 title = input("Optional label/title (blank = subject): ").strip() or None
-                task_id, task_title, _ = _prompt_task()
+                task_id, task_title, _ = _prompt_task(syllabus_key=syllabus_key, subject_name=subject_name)
                 try:
                     new_id = sp.add_slot(
                         duration_min=dur_min,
@@ -1790,7 +1860,12 @@ def main():
                     elif t_in:
                         fields["title"] = t_in
 
-                    tk_id, tk_title, tk_changed = _prompt_task(cur_slot.get("task_display") or "")
+                    cur_subj = fields.get("subject_name", cur_slot.get("subject_display"))
+                    tk_id, tk_title, tk_changed = _prompt_task(
+                        cur_slot.get("task_display") or "",
+                        syllabus_key=target_skey,
+                        subject_name=cur_subj,
+                    )
                     if tk_changed:
                         fields["task_id"] = tk_id
                         fields["task_title"] = tk_title
