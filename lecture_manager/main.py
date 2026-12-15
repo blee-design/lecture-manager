@@ -1910,6 +1910,13 @@ def main():
                 replace = input("Replace existing slots in imported plan(s)? (y/N): ").strip().lower() == 'y'
                 try:
                     res = sp.import_timetable(path, replace=replace)
+                    for it in res.get("imported_items", []):
+                        parts = [x for x in (it.get("paper_name"), it.get("subject_name")) if x]
+                        code_s = f" [{it['syllabus_code']}]" if it.get("syllabus_code") else ""
+                        task_s = f" | Task: {it['task_title']}" if it.get("task_title") else ""
+                        print(f"  + #{it['id']:<3} [{it['plan_name']}] {it['day']:<9} {it['start_time']} ({it['duration_min']}m) | {' · '.join(parts)}{code_s}{task_s}")
+                    for sk in res.get("skipped_items", []):
+                        print_colored(f"  - [SKIP] [{sk['plan_name']}] {sk['day']} {sk['start_time']} ({sk['subject_name']}): {sk['reason']}", COLORS.YELLOW)
                     print_colored(
                         f"[✓] Imported {res['imported']} slot(s) across {', '.join(res['plans'])} "
                         f"(skipped {res['skipped']} overlapping).",

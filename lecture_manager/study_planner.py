@@ -823,6 +823,8 @@ def import_timetable(filepath, target_plan=None, replace=False):
     imported = 0
     skipped = 0
     touched_plans = []
+    imported_items = []
+    skipped_items = []
 
     for pname, slot_list in plans_map.items():
         touched_plans.append(pname)
@@ -842,9 +844,10 @@ def import_timetable(filepath, target_plan=None, replace=False):
             skey = item.get("syllabus_key") or None
             sub_name = item.get("subject_name") or None
             sub_id = _resolve_subject_id(skey, sub_name)
+            day_lbl = spec_date or (DAY_NAMES[dow] if dow is not None else "Daily")
 
             try:
-                add_slot(
+                new_id = add_slot(
                     duration_min=dur,
                     start_time=st,
                     plan_name=pname,
@@ -867,7 +870,31 @@ def import_timetable(filepath, target_plan=None, replace=False):
                     allow_overlap=False,
                 )
                 imported += 1
-            except ValueError:
+                imported_items.append({
+                    "id": new_id,
+                    "plan_name": pname,
+                    "day": day_lbl,
+                    "start_time": st or "?",
+                    "duration_min": dur,
+                    "paper_name": item.get("paper_name"),
+                    "subject_name": sub_name or item.get("title") or "(no subject)",
+                    "syllabus_code": item.get("syllabus_code"),
+                    "task_title": item.get("task_title"),
+                })
+            except ValueError as err:
                 skipped += 1
+                skipped_items.append({
+                    "plan_name": pname,
+                    "day": day_lbl,
+                    "start_time": st or "?",
+                    "subject_name": sub_name or item.get("title") or "(no subject)",
+                    "reason": str(err),
+                })
 
-    return {"imported": imported, "skipped": skipped, "plans": touched_plans}
+    return {
+        "imported": imported,
+        "skipped": skipped,
+        "plans": touched_plans,
+        "imported_items": imported_items,
+        "skipped_items": skipped_items,
+    }
