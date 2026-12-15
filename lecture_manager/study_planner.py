@@ -288,7 +288,7 @@ def resolve_syllabus_code(syllabus_key, code_input, paper_key=None):
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
 
-    if not paper_key and paper_hint is not None:
+    if paper_hint is not None:
         cur.execute("""
             SELECT p.paper_key FROM papers p
             JOIN syllabi sy ON sy.id = p.syllabus_id
@@ -494,8 +494,10 @@ def update_slot(slot_id, allow_overlap=False, **fields):
 
     skey = fields.get("syllabus_key", existing.get("syllabus_key"))
     if fields.get("syllabus_code") and skey:
-        pkey_hint = fields.get("paper_key")
+        pkey_hint = fields.get("paper_key", existing.get("paper_key"))
         res = resolve_syllabus_code(skey, fields["syllabus_code"], paper_key=pkey_hint)
+        if not res and pkey_hint:
+            res = resolve_syllabus_code(skey, fields["syllabus_code"])
         if res:
             fields.setdefault("paper_key", res.get("paper_key"))
             fields.setdefault("paper_name", res.get("paper_name"))

@@ -4077,7 +4077,10 @@ class PomodoroApp:
                 c_val = e_code.get().strip()
                 if not skey_sel or not c_val:
                     return
-                res = sp.resolve_syllabus_code(skey_sel, c_val)
+                pkey_sel = paper_map.get(e_paper.get())
+                res = sp.resolve_syllabus_code(skey_sel, c_val, paper_key=pkey_sel)
+                if not res and pkey_sel:
+                    res = sp.resolve_syllabus_code(skey_sel, c_val)
                 if not res:
                     messagebox.showwarning("Code Not Found", f"Could not resolve '{c_val}' in selected syllabus.", parent=ewin)
                     return

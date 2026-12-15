@@ -1693,32 +1693,7 @@ def main():
                                 target_skey = syllabi[int(sy_in) - 1]["syllabus_key"]
                                 fields["syllabus_key"] = target_skey
 
-                    code_in = input(f"Syllabus code [{cur_slot.get('syllabus_code') or ''}] ('clear' to remove): ").strip()
-                    resolved_ok = False
-                    if code_in.lower() == "clear":
-                        fields.update({"syllabus_code": None, "chapter_id": None, "chapter_name": None})
-                    elif code_in and target_skey:
-                        res = sp.resolve_syllabus_code(target_skey, code_in)
-                        if res:
-                            fields.update({
-                                "paper_key": res.get("paper_key"),
-                                "paper_name": res.get("paper_name"),
-                                "syllabus_code": res.get("syllabus_code"),
-                                "subject_id": res.get("subject_id"),
-                                "subject_name": res.get("subject_name"),
-                                "chapter_id": res.get("chapter_id"),
-                                "chapter_name": res.get("chapter_name"),
-                            })
-                            resolved_ok = True
-                            print_colored(
-                                f"  [✓] Resolved: {res.get('paper_name')} · {res.get('subject_name')} "
-                                f"[{res.get('syllabus_code')} {res.get('chapter_name') or ''}]",
-                                COLORS.GREEN,
-                            )
-                        else:
-                            print_colored(f"  [!] Code '{code_in}' not found in syllabus '{target_skey}'.", COLORS.YELLOW)
-
-                    if not resolved_ok and target_skey:
+                    if target_skey:
                         cur_sub_lbl = f"{cur_slot.get('paper_display') or ''} · {cur_slot.get('subject_display') or '(none)'}".strip(" ·")
                         if input(f"Change Paper/Subject manually? [{cur_sub_lbl}] (y/N): ").strip().lower() == 'y':
                             picked_sub = _pick_subject_for_syllabus(target_skey)
@@ -1732,6 +1707,32 @@ def main():
                                     "chapter_id": None,
                                     "chapter_name": None,
                                 })
+
+                    code_in = input(f"Syllabus code [{cur_slot.get('syllabus_code') or ''}] ('clear' to remove): ").strip()
+                    if code_in.lower() == "clear":
+                        fields.update({"syllabus_code": None, "chapter_id": None, "chapter_name": None})
+                    elif code_in and target_skey:
+                        cur_pkey = fields.get("paper_key", cur_slot.get("paper_key"))
+                        res = sp.resolve_syllabus_code(target_skey, code_in, paper_key=cur_pkey)
+                        if not res and cur_pkey:
+                            res = sp.resolve_syllabus_code(target_skey, code_in)
+                        if res:
+                            fields.update({
+                                "paper_key": res.get("paper_key"),
+                                "paper_name": res.get("paper_name"),
+                                "syllabus_code": res.get("syllabus_code"),
+                                "subject_id": res.get("subject_id"),
+                                "subject_name": res.get("subject_name"),
+                                "chapter_id": res.get("chapter_id"),
+                                "chapter_name": res.get("chapter_name"),
+                            })
+                            print_colored(
+                                f"  [✓] Resolved: {res.get('paper_name')} · {res.get('subject_name')} "
+                                f"[{res.get('syllabus_code')} {res.get('chapter_name') or ''}]",
+                                COLORS.GREEN,
+                            )
+                        else:
+                            print_colored(f"  [!] Code '{code_in}' not found in syllabus '{target_skey}'.", COLORS.YELLOW)
 
                     t_in = input(f"Title [{cur_slot.get('title') or ''}] ('clear' to remove): ").strip()
                     if t_in.lower() == "clear":
