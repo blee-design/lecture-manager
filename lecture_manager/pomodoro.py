@@ -3851,19 +3851,26 @@ class PomodoroApp:
                 return None
             return sp.DAY_NAMES.index(v)
 
+        slots_by_id = {}
+
         def _refresh():
             listbox.delete(0, tk.END)
             slot_ids.clear()
+            slots_by_id.clear()
             dow = _selected_dow()
             rows = sp.list_slots(plan_name=plan_var.get(), day_of_week=dow, include_inactive=True, work_min=self.config.get("work_min", 25))
             for s in rows:
                 flag = "✓" if s["is_active"] else "⏸"
-                lbl = s["subject_display"] or s["title"] or "(no subject)"
-                line = f"[{flag}] {s['day_label']:<9} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m ~{s['est_pomodoros']}p) | {s['session_type']:<9} | {s['syllabus_display']} · {lbl}"
+                parts = [x for x in (s.get("syllabus_display"), s.get("paper_display"), s.get("subject_display") or s.get("title")) if x]
+                meta = " · ".join(parts) or "(no subject)"
+                code_part = f" [{s['syllabus_code']}]" if s.get("syllabus_code") else ""
+                task_part = f" | 🎯 {s['task_display']}" if s.get("task_display") else ""
+                line = f"[{flag}] {s['day_label']:<9} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m ~{s['est_pomodoros']}p) | {s['session_type']:<9} | {meta}{code_part}{task_part}"
                 listbox.insert(tk.END, line)
                 slot_ids.append(s["id"])
+                slots_by_id[s["id"]] = s
 
-        # Quick add bar (uses currently selected Pomodoro session type, syllabus, subject)
+        # Quick add bar (uses currently selected Pomodoro session type, syllabus, subject, task)
         add_bar = ctk.CTkFrame(win, fg_color=PALETTE['card'], corner_radius=12, border_width=1, border_color=PALETTE['border'])
         add_bar.pack(fill='x', padx=14, pady=(6, 14))
 
@@ -3890,6 +3897,9 @@ class PomodoroApp:
                 dur = int(dur_entry.get().strip() or "60")
                 skey = self._syllabus_map.get(self.syllabus_var.get()) if hasattr(self, "_syllabus_map") else None
                 sub_name = self._subject_label_to_name.get(self.subject_var.get()) if hasattr(self, "_subject_label_to_name") else None
+                tid = self.get_current_task_id()
+                t_obj = next((t for t in self.tasks if t["id"] == tid), None) if tid else None
+                t_title = t_obj["task_text"] if t_obj else None
                 sp.add_slot(
                     duration_min=dur,
                     start_time=st,
@@ -3898,12 +3908,243 @@ class PomodoroApp:
                     session_type=self.type_var.get(),
                     syllabus_key=skey,
                     subject_name=sub_name,
+                    task_id=tid,
+                    task_title=t_title,
                 )
                 _refresh()
                 _prefill_chain()
                 self.sync_timetable_slot(auto=False)
             except ValueError as e:
                 messagebox.showerror("Timetable", str(e), parent=win)
+
+        def _edit_sel():
+            sel = listbox.curselection()
+            if not sel:
+                return
+            sid = slot_ids[sel[0]]
+            s = slots_by_id.get(sid)
+            if not s:
+                return
+
+            ewin = ctk.CTkToplevel(win)
+            ewin.title(f"✏️ Edit Slot #{sid}")
+            ewin.geometry("540x520")
+            ewin.configure(fg_color=PALETTE['bg'])
+            ewin.transient(win)
+
+            card = ctk.CTkFrame(ewin, fg_color=PALETTE['card'], corner_radius=12, border_width=1, border_color=PALETTE['border'])
+            card.pack(fill='both', expand=True, padx=14, pady=14)
+            card.columnconfigure(1, weight=1)
+
+            def _elbl(r, txt):
+                tk.Label(card, text=txt, bg=PALETTE['card'], fg=PALETTE['text_muted'], font=('Helvetica Neue', 9, 'bold'), anchor='w').grid(row=r, column=0, sticky='w', padx=(14, 10), pady=6)
+
+            conn = get_connection()
+            cur = conn.cursor(dictionary=True)
+            cur.execute("""
+                SELECT sy.syllabus_key, sy.display_name AS syllabus_display,
+                       p.paper_key, p.display_name AS paper_name,
+                       s.id AS subject_id, s.name AS subject_name
+                FROM subjects s
+                JOIN papers p ON p.paper_key = s.paper
+                JOIN syllabi sy ON sy.id = p.syllabus_id
+                WHERE s.active = 1 AND p.active = 1 AND sy.active = 1
+                ORDER BY sy.display_order, sy.display_name, p.display_order, p.display_name, s.chapter, s.name
+            """)
+            all_rows = cur.fetchall()
+            cur.close()
+            conn.close()
+
+            syll_disp_to_key = {"(None)": None}
+            syll_key_to_disp = {}
+            for r in all_rows:
+                syll_disp_to_key[r["syllabus_display"]] = r["syllabus_key"]
+                syll_key_to_disp[r["syllabus_key"]] = r["syllabus_display"]
+
+            _elbl(0, "Day")
+            e_day = tk.StringVar(value=s["day_label"] if s["day_label"] in ("Daily", *sp.DAY_NAMES) else sp.DAY_NAMES[sp.today_dow()])
+            ctk.CTkComboBox(card, values=["Daily"] + sp.DAY_NAMES, variable=e_day, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text']).grid(row=0, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            _elbl(1, "Start (HH:MM)")
+            e_start = ctk.CTkEntry(card, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+            e_start.insert(0, s["start_str"])
+            e_start.grid(row=1, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            _elbl(2, "Duration (min)")
+            e_dur = ctk.CTkEntry(card, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+            e_dur.insert(0, str(s["duration_min"]))
+            e_dur.grid(row=2, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            _elbl(3, "Session Type")
+            e_type = tk.StringVar(value=s.get("session_type") or SESSION_TYPES[0])
+            ctk.CTkComboBox(card, values=SESSION_TYPES, variable=e_type, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text']).grid(row=3, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            _elbl(4, "Syllabus")
+            e_syll = tk.StringVar(value=syll_key_to_disp.get(s.get("syllabus_key"), "(None)"))
+            syll_cb = ctk.CTkComboBox(card, values=list(syll_disp_to_key.keys()), variable=e_syll, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+            syll_cb.grid(row=4, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            _elbl(5, "Paper")
+            e_paper = tk.StringVar(value="(None)")
+            paper_cb = ctk.CTkComboBox(card, values=["(None)"], variable=e_paper, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+            paper_cb.grid(row=5, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            _elbl(6, "Subject")
+            e_subj = tk.StringVar(value="(None)")
+            subj_cb = ctk.CTkComboBox(card, values=["(None)"], variable=e_subj, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+            subj_cb.grid(row=6, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            _elbl(7, "Syllabus Code")
+            code_row = tk.Frame(card, bg=PALETTE['card'])
+            code_row.grid(row=7, column=1, sticky='ew', padx=(0, 14), pady=6)
+            e_code = ctk.CTkEntry(code_row, placeholder_text="e.g. P1-05.02 or 05.02", fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+            if s.get("syllabus_code"):
+                e_code.insert(0, s["syllabus_code"])
+            e_code.pack(side='left', fill='x', expand=True, padx=(0, 6))
+
+            _elbl(8, "Title")
+            e_title = ctk.CTkEntry(card, placeholder_text="Optional label", fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+            if s.get("title"):
+                e_title.insert(0, s["title"])
+            e_title.grid(row=8, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            _elbl(9, "Task")
+            task_map = {"(None)": None}
+            t_opts = ["(None)"]
+            chosen_t = "(None)"
+            for tk_row in self.tasks:
+                lbl_t = f"[P{tk_row['priority']}] {self._resolve_task_text(tk_row['task_text'])}"
+                t_opts.append(lbl_t)
+                task_map[lbl_t] = (tk_row["id"], tk_row["task_text"])
+                if s.get("task_id") and tk_row["id"] == s["task_id"]:
+                    chosen_t = lbl_t
+            if chosen_t == "(None)" and s.get("task_display"):
+                t_opts.append(s["task_display"])
+                task_map[s["task_display"]] = (None, s["task_display"])
+                chosen_t = s["task_display"]
+            e_task = tk.StringVar(value=chosen_t)
+            ctk.CTkComboBox(card, values=t_opts, variable=e_task, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text']).grid(row=9, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            paper_map = {"(None)": None}
+            subj_map = {"(None)": None}
+
+            def _sync_papers(keep_paper_key=None, keep_subj_name=None):
+                paper_map.clear()
+                paper_map["(None)"] = None
+                skey_sel = syll_disp_to_key.get(e_syll.get())
+                p_opts = ["(None)"]
+                chosen_p = "(None)"
+                for r in all_rows:
+                    if skey_sel and r["syllabus_key"] != skey_sel:
+                        continue
+                    if r["paper_name"] not in paper_map:
+                        p_opts.append(r["paper_name"])
+                        paper_map[r["paper_name"]] = r["paper_key"]
+                        if keep_paper_key and r["paper_key"] == keep_paper_key:
+                            chosen_p = r["paper_name"]
+                paper_cb.configure(values=p_opts)
+                e_paper.set(chosen_p)
+                _sync_subjects(keep_subj_name=keep_subj_name)
+
+            def _sync_subjects(keep_subj_name=None):
+                subj_map.clear()
+                subj_map["(None)"] = None
+                skey_sel = syll_disp_to_key.get(e_syll.get())
+                pkey_sel = paper_map.get(e_paper.get())
+                s_opts = ["(None)"]
+                chosen_s = "(None)"
+                for r in all_rows:
+                    if skey_sel and r["syllabus_key"] != skey_sel:
+                        continue
+                    if pkey_sel and r["paper_key"] != pkey_sel:
+                        continue
+                    if r["subject_name"] not in subj_map:
+                        s_opts.append(r["subject_name"])
+                        subj_map[r["subject_name"]] = r["subject_id"]
+                        if keep_subj_name and r["subject_name"].lower() == keep_subj_name.lower():
+                            chosen_s = r["subject_name"]
+                subj_cb.configure(values=s_opts)
+                e_subj.set(chosen_s)
+
+            syll_cb.configure(command=lambda _v: _sync_papers())
+            paper_cb.configure(command=lambda _v: _sync_subjects())
+            _sync_papers(keep_paper_key=s.get("paper_key"), keep_subj_name=s.get("subject_display"))
+
+            resolved_extra = {"chapter_id": s.get("chapter_id"), "chapter_name": s.get("chapter_name"), "code_resolved": False}
+
+            def _resolve_code():
+                skey_sel = syll_disp_to_key.get(e_syll.get())
+                c_val = e_code.get().strip()
+                if not skey_sel or not c_val:
+                    return
+                res = sp.resolve_syllabus_code(skey_sel, c_val)
+                if not res:
+                    messagebox.showwarning("Code Not Found", f"Could not resolve '{c_val}' in selected syllabus.", parent=ewin)
+                    return
+                _sync_papers(keep_paper_key=res.get("paper_key"), keep_subj_name=res.get("subject_name"))
+                resolved_extra["chapter_id"] = res.get("chapter_id")
+                resolved_extra["chapter_name"] = res.get("chapter_name")
+                resolved_extra["code_resolved"] = True
+
+            ctk.CTkButton(code_row, text="Resolve", width=74, height=28, corner_radius=8, fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'], text_color=PALETTE['text'], cursor='hand2', command=_resolve_code).pack(side='left')
+
+            def _save_edit():
+                try:
+                    dow_val = sp.parse_day(e_day.get())
+                    st_val = e_start.get().strip()
+                    dur_val = int(e_dur.get().strip())
+                    skey_val = syll_disp_to_key.get(e_syll.get())
+                    pkey_val = paper_map.get(e_paper.get())
+                    pname_val = None if e_paper.get() == "(None)" else e_paper.get()
+                    sub_name_val = None if e_subj.get() == "(None)" else e_subj.get()
+                    sub_id_val = subj_map.get(e_subj.get())
+                    code_val = e_code.get().strip() or None
+                    t_sel = e_task.get().strip()
+                    tk_info = task_map.get(t_sel)
+                    if tk_info is not None:
+                        tk_id_val, tk_title_val = tk_info
+                    elif t_sel and t_sel != "(None)":
+                        tk_id_val, tk_title_val = None, t_sel
+                    else:
+                        tk_id_val, tk_title_val = None, None
+
+                    upd = {
+                        "day_of_week": dow_val,
+                        "specific_date": None,
+                        "start_time": st_val,
+                        "duration_min": dur_val,
+                        "session_type": e_type.get().strip() or "study",
+                        "syllabus_key": skey_val,
+                        "paper_key": pkey_val,
+                        "paper_name": pname_val,
+                        "subject_id": sub_id_val,
+                        "subject_name": sub_name_val,
+                        "syllabus_code": code_val,
+                        "title": e_title.get().strip() or None,
+                        "task_id": tk_id_val,
+                        "task_title": tk_title_val,
+                    }
+                    if not resolved_extra["code_resolved"] and code_val != s.get("syllabus_code"):
+                        upd["chapter_id"] = None
+                        upd["chapter_name"] = None
+                    elif resolved_extra["code_resolved"]:
+                        upd["chapter_id"] = resolved_extra["chapter_id"]
+                        upd["chapter_name"] = resolved_extra["chapter_name"]
+
+                    sp.update_slot(sid, **upd)
+                    _refresh()
+                    _prefill_chain()
+                    self.sync_timetable_slot(auto=False)
+                    ewin.destroy()
+                except ValueError as err:
+                    messagebox.showerror("Edit Slot", str(err), parent=ewin)
+
+            btn_row = tk.Frame(card, bg=PALETTE['card'])
+            btn_row.grid(row=10, column=0, columnspan=2, sticky='ew', padx=14, pady=(12, 14))
+            ctk.CTkButton(btn_row, text="Cancel", width=90, height=32, corner_radius=8, fg_color='transparent', hover_color=PALETTE['card_hover'], border_width=1, border_color=PALETTE['border'], text_color=PALETTE['text_muted'], command=ewin.destroy).pack(side='right', padx=(6, 0))
+            ctk.CTkButton(btn_row, text="💾 Save", width=100, height=32, corner_radius=8, fg_color=PALETTE['accent'], hover_color=PALETTE['accent_hover'], text_color='white', command=_save_edit).pack(side='right')
+
+        listbox.bind('<Double-Button-1>', lambda _e: _edit_sel())
 
         def _toggle_sel():
             sel = listbox.curselection()
@@ -3928,10 +4169,15 @@ class PomodoroApp:
             messagebox.showinfo("Copy Sunday", f"Copied {cnt} slot(s) from Sunday to Mon–Fri.", parent=win)
 
         ctk.CTkButton(
-            add_bar, text="➕ Add (Use Current Subject)", height=30, corner_radius=8,
+            add_bar, text="➕ Add (Use Current)", height=30, corner_radius=8,
             fg_color=PALETTE['accent'], hover_color=PALETTE['accent_hover'],
             text_color='white', cursor='hand2', command=_add_from_current
         ).pack(side='left', padx=6, pady=10)
+        ctk.CTkButton(
+            add_bar, text="✏️", width=36, height=30, corner_radius=8,
+            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
+            text_color=PALETTE['text'], cursor='hand2', command=_edit_sel
+        ).pack(side='left', padx=2, pady=10)
         ctk.CTkButton(
             add_bar, text="⏯", width=36, height=30, corner_radius=8,
             fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],

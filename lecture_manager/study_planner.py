@@ -204,6 +204,7 @@ def _enrich_slot(row, work_min=25):
 
     w = row.get("work_min") or work_min or 25
     row["est_pomodoros"] = max(1, round(int(row["duration_min"]) / w))
+    row["paper_display"] = row.get("db_paper_name") or row.get("paper_name") or ""
     row["subject_display"] = row.get("db_subject_name") or row.get("subject_name") or ""
     row["syllabus_display"] = row.get("syllabus_display") or row.get("syllabus_key") or ""
     row["chapter_display"] = row.get("db_chapter_name") or row.get("chapter_name") or ""
@@ -212,7 +213,7 @@ def _enrich_slot(row, work_min=25):
 
 
 def list_slots(plan_name=None, day_of_week="ALL", include_inactive=False, work_min=25):
-    """List timetable slots joined with syllabi, subjects, and pomodoro_tasks."""
+    """List timetable slots joined with syllabi, papers, subjects, chapters, and pomodoro_tasks."""
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
     where = []
@@ -234,11 +235,13 @@ def list_slots(plan_name=None, day_of_week="ALL", include_inactive=False, work_m
     cur.execute(f"""
         SELECT t.*,
                sy.display_name AS syllabus_display,
+               p.display_name AS db_paper_name,
                sub.name AS db_subject_name,
                ch.name AS db_chapter_name,
                tk.task_text AS db_task_text
         FROM study_timetable t
         LEFT JOIN syllabi sy ON sy.syllabus_key = t.syllabus_key
+        LEFT JOIN papers p ON p.paper_key = t.paper_key
         LEFT JOIN subjects sub ON sub.id = t.subject_id
         LEFT JOIN chapters ch ON ch.id = t.chapter_id
         LEFT JOIN pomodoro_tasks tk ON tk.id = t.task_id
@@ -372,7 +375,7 @@ def add_slot(
     is_active=True,
     allow_overlap=False,
 ):
-    """Add a timetable slot. Auto-resolves paper/subject/chapter if syllabus_code is given."""
+    """Add a timetable slot. Auto-resolves paper/subject/chapter if syllabus_code or subject is given."""
     if syllabus_key and syllabus_code:
         resolved = resolve_syllabus_code(syllabus_key, syllabus_code, paper_key=paper_key)
         if resolved:
@@ -383,6 +386,13 @@ def add_slot(
             subject_name = subject_name or resolved.get("subject_name")
             chapter_id = chapter_id or resolved.get("chapter_id")
             chapter_name = chapter_name or resolved.get("chapter_name")
+    elif (subject_id or subject_name) and not (paper_key and paper_name):
+        sub_info = _resolve_subject_details(subject_id=subject_id, syllabus_key=syllabus_key, subject_name=subject_name)
+        if sub_info:
+            paper_key = paper_key or sub_info.get("paper_key")
+            paper_name = paper_name or sub_info.get("paper_name")
+            subject_id = subject_id or sub_info.get("subject_id")
+            subject_name = subject_name or sub_info.get("subject_name")
 
     if start_time is None:
         st = get_next_start_time(plan_name, day_of_week, specific_date)
@@ -426,8 +436,51 @@ def add_slot(
     return new_id
 
 
-def update_slot(slot_id, **fields):
-    """Update a timetable slot, recalculating end_time if start_time or duration_min changes."""
+def _resolve_subject_details(subject_id=None, syllabus_key=None, subject_name=None):
+    """Resolve paper_key, paper_name, subject_id, subject_name from subjects/papers."""
+    if not subject_id and not subject_name:
+        return {}
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    row = None
+    if subject_id:
+        cur.execute("""
+            SELECT s.id AS subject_id, s.name AS subject_name,
+                   p.paper_key, p.display_name AS paper_name
+            FROM subjects s
+            JOIN papers p ON p.paper_key = s.paper
+            WHERE s.id = %s LIMIT 1
+        """, (subject_id,))
+        row = cur.fetchone()
+    elif subject_name:
+        if syllabus_key:
+            cur.execute("""
+                SELECT s.id AS subject_id, s.name AS subject_name,
+                       p.paper_key, p.display_name AS paper_name
+                FROM subjects s
+                JOIN papers p ON p.paper_key = s.paper
+                JOIN syllabi sy ON sy.id = p.syllabus_id
+                WHERE sy.syllabus_key = %s AND LOWER(s.name) = LOWER(%s)
+                LIMIT 1
+            """, (syllabus_key, subject_name.strip()))
+            row = cur.fetchone()
+        if not row:
+            cur.execute("""
+                SELECT s.id AS subject_id, s.name AS subject_name,
+                       p.paper_key, p.display_name AS paper_name
+                FROM subjects s
+                JOIN papers p ON p.paper_key = s.paper
+                WHERE LOWER(s.name) = LOWER(%s)
+                LIMIT 1
+            """, (subject_name.strip(),))
+            row = cur.fetchone()
+    cur.close()
+    conn.close()
+    return row or {}
+
+
+def update_slot(slot_id, allow_overlap=False, **fields):
+    """Update a timetable slot, recalculating end_time and auto-resolving syllabus/subject fields."""
     if not fields:
         return False
     conn = get_connection()
@@ -439,6 +492,30 @@ def update_slot(slot_id, **fields):
         conn.close()
         return False
 
+    skey = fields.get("syllabus_key", existing.get("syllabus_key"))
+    if fields.get("syllabus_code") and skey:
+        pkey_hint = fields.get("paper_key")
+        res = resolve_syllabus_code(skey, fields["syllabus_code"], paper_key=pkey_hint)
+        if res:
+            fields.setdefault("paper_key", res.get("paper_key"))
+            fields.setdefault("paper_name", res.get("paper_name"))
+            fields["syllabus_code"] = res.get("syllabus_code") or fields["syllabus_code"]
+            fields.setdefault("subject_id", res.get("subject_id"))
+            fields.setdefault("subject_name", res.get("subject_name"))
+            fields.setdefault("chapter_id", res.get("chapter_id"))
+            fields.setdefault("chapter_name", res.get("chapter_name"))
+    elif ("subject_id" in fields or "subject_name" in fields) and "paper_key" not in fields:
+        sub_info = _resolve_subject_details(
+            subject_id=fields.get("subject_id"),
+            syllabus_key=skey,
+            subject_name=fields.get("subject_name"),
+        )
+        if sub_info:
+            fields["paper_key"] = sub_info.get("paper_key")
+            fields["paper_name"] = sub_info.get("paper_name")
+            fields["subject_id"] = sub_info.get("subject_id")
+            fields["subject_name"] = sub_info.get("subject_name")
+
     if "start_time" in fields or "duration_min" in fields:
         st = parse_time_val(fields.get("start_time", existing["start_time"]))
         dur = int(fields.get("duration_min", existing["duration_min"]))
@@ -446,6 +523,27 @@ def update_slot(slot_id, **fields):
         fields["start_time"] = st.strftime("%H:%M:%S")
         fields["duration_min"] = dur
         fields["end_time"] = et.strftime("%H:%M:%S")
+    else:
+        st = parse_time_val(existing["start_time"])
+        dur = int(existing["duration_min"])
+
+    if not allow_overlap and fields.get("is_active", existing.get("is_active", True)):
+        if any(k in fields for k in ("start_time", "duration_min", "day_of_week", "specific_date", "plan_name", "is_active")):
+            hit = check_overlap(
+                fields.get("plan_name", existing["plan_name"]),
+                fields.get("day_of_week", existing["day_of_week"]),
+                fields.get("specific_date", existing["specific_date"]),
+                st,
+                dur,
+                exclude_id=slot_id,
+            )
+            if hit:
+                cur.close()
+                conn.close()
+                raise ValueError(
+                    f"Overlaps with existing slot #{hit['id']} "
+                    f"({fmt_time(hit['start_time'])}–{fmt_time(hit['end_time'])})"
+                )
 
     allowed = {
         "plan_name", "title", "day_of_week", "specific_date",
@@ -526,8 +624,13 @@ def copy_day(source_day, target_days, plan_name="Default", overwrite=False):
                     title=s["title"],
                     session_type=s["session_type"],
                     syllabus_key=s["syllabus_key"],
+                    paper_key=s.get("paper_key"),
+                    paper_name=s.get("paper_name"),
+                    syllabus_code=s.get("syllabus_code"),
                     subject_id=s["subject_id"],
                     subject_name=s["subject_name"],
+                    chapter_id=s.get("chapter_id"),
+                    chapter_name=s.get("chapter_name"),
                     task_id=s["task_id"],
                     task_title=s["task_title"],
                     work_min=s["work_min"],
@@ -561,6 +664,7 @@ def get_current_and_next_slot(now=None, plan_name=None, preview_minutes=15, work
     cur.execute("""
         SELECT t.*,
                sy.display_name AS syllabus_display,
+               p.display_name AS db_paper_name,
                sub.name AS db_subject_name,
                ch.name AS db_chapter_name,
                tk.task_text AS db_task_text,
@@ -571,6 +675,7 @@ def get_current_and_next_slot(now=None, plan_name=None, preview_minutes=15, work
                END AS priority_rank
         FROM study_timetable t
         LEFT JOIN syllabi sy ON sy.syllabus_key = t.syllabus_key
+        LEFT JOIN papers p ON p.paper_key = t.paper_key
         LEFT JOIN subjects sub ON sub.id = t.subject_id
         LEFT JOIN chapters ch ON ch.id = t.chapter_id
         LEFT JOIN pomodoro_tasks tk ON tk.id = t.task_id

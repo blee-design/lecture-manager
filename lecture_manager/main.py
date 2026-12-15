@@ -1421,7 +1421,74 @@ def main():
             if ch == '0':
                 return
 
-            elif ch == '1':
+            def _format_slot_meta(s):
+                parts = [x for x in (s.get("syllabus_display"), s.get("paper_display"), s.get("subject_display") or s.get("title")) if x]
+                meta = " · ".join(parts) or "(no subject)"
+                code_part = f" [{s['syllabus_code']}]" if s.get("syllabus_code") else ""
+                chap_part = f" ({s['chapter_display']})" if s.get("chapter_display") else ""
+                task_part = f" | Task: {s['task_display']}" if s.get("task_display") else ""
+                return f"{meta}{code_part}{chap_part}{task_part}"
+
+            def _pick_subject_for_syllabus(skey):
+                conn = get_connection()
+                cur = conn.cursor(dictionary=True)
+                cur.execute("""
+                    SELECT s.id, s.name, p.paper_key, p.display_name AS paper_name
+                    FROM subjects s
+                    JOIN papers p ON p.paper_key = s.paper
+                    JOIN syllabi sy ON sy.id = p.syllabus_id
+                    WHERE s.active = 1 AND sy.syllabus_key = %s
+                    ORDER BY p.display_order, s.chapter, s.name
+                """, (skey,))
+                subs = cur.fetchall()
+                cur.close()
+                conn.close()
+                if not subs:
+                    print_colored("  [i] No active subjects found in this syllabus.", COLORS.YELLOW)
+                    return None
+                print("\nSubjects:")
+                for i, sub in enumerate(subs, 1):
+                    print(f"  {i}. [{sub['paper_name']}] {sub['name']}")
+                sub_in = input("Pick subject # (blank to skip): ").strip()
+                if sub_in.isdigit() and 1 <= int(sub_in) <= len(subs):
+                    return subs[int(sub_in) - 1]
+                return None
+
+            def _prompt_task(current_display=""):
+                hint = f" [{current_display}]" if current_display else ""
+                prompt_extra = " (blank=keep, 'clear'=remove, '?'=pick)" if current_display else " (blank=skip, '?'=pick)"
+                val = input(f"Task{hint}{prompt_extra}: ").strip()
+                if not val:
+                    return None, None, False
+                if current_display and val.lower() == "clear":
+                    return None, None, True
+                if val == "?":
+                    conn = get_connection()
+                    cur = conn.cursor(dictionary=True)
+                    cur.execute("""
+                        SELECT id, task_text, priority FROM pomodoro_tasks
+                        WHERE completed = 0
+                        ORDER BY CASE priority WHEN 1 THEN 0 WHEN 0 THEN 2 ELSE 1 END, priority, task_text ASC
+                        LIMIT 25
+                    """)
+                    tasks = cur.fetchall()
+                    cur.close()
+                    conn.close()
+                    if not tasks:
+                        print_colored("  [i] No active Pomodoro tasks. Type custom task text instead.", COLORS.YELLOW)
+                        txt = input("Task text (blank to skip): ").strip()
+                        return (None, txt, True) if txt else (None, None, False)
+                    print("\nActive Pomodoro Tasks:")
+                    for i, tk_row in enumerate(tasks, 1):
+                        print(f"  {i}. [P{tk_row['priority']}] {tk_row['task_text']}")
+                    pick = input("Pick task # (blank to cancel): ").strip()
+                    if pick.isdigit() and 1 <= int(pick) <= len(tasks):
+                        chosen = tasks[int(pick) - 1]
+                        return chosen["id"], chosen["task_text"], True
+                    return None, None, False
+                return None, val, True
+
+            if ch == '1':
                 info = sp.get_current_and_next_slot(plan_name=plan)
                 dow = sp.today_dow()
                 print_colored(f"\nToday: {sp.DAY_NAMES[dow]} (Plan: {plan})", COLORS.CYAN, bold=True)
@@ -1429,7 +1496,7 @@ def main():
                     c = info["current"]
                     print_colored(
                         f"  ▶ Active now: {c['start_str']}–{c['end_str']} | "
-                        f"{c['session_type']} | {c['syllabus_display']} · {c['subject_display']} "
+                        f"{c['session_type']} | {_format_slot_meta(c)} "
                         f"({c['duration_min']}m, ~{c['est_pomodoros']} pom)",
                         COLORS.GREEN,
                     )
@@ -1439,7 +1506,7 @@ def main():
                     n = info["next"]
                     print_colored(
                         f"  ⏳ Up next:   {n['start_str']}–{n['end_str']} | "
-                        f"{n['session_type']} | {n['syllabus_display']} · {n['subject_display']}",
+                        f"{n['session_type']} | {_format_slot_meta(n)}",
                         COLORS.BLUE,
                     )
                 slots = [
@@ -1452,9 +1519,8 @@ def main():
                     print()
                     for s in slots:
                         flag = "✓" if s["is_active"] else "⏸"
-                        lbl = s["subject_display"] or s["title"] or "(no subject)"
                         print(f"  [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
-                              f"{s['session_type']:<9} | {s['syllabus_display']} · {lbl}")
+                              f"{s['session_type']:<9} | {_format_slot_meta(s)}")
 
             elif ch == '2':
                 slots = sp.list_slots(plan_name=plan, include_inactive=True)
@@ -1467,9 +1533,8 @@ def main():
                             last_day = s["day_label"]
                             print_colored(f"\n  ── {last_day} ──", COLORS.CYAN, bold=True)
                         flag = "✓" if s["is_active"] else "⏸"
-                        lbl = s["subject_display"] or s["title"] or "(no subject)"
                         print(f"    [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
-                              f"{s['session_type']:<9} | {s['syllabus_display']} · {lbl}")
+                              f"{s['session_type']:<9} | {_format_slot_meta(s)}")
 
             elif ch == '3':
                 print("\nDay (0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, or 'daily'):")
@@ -1496,6 +1561,8 @@ def main():
 
                 syllabi = get_syllabi(active_only=True)
                 syllabus_key = None
+                paper_key = None
+                paper_name = None
                 subject_id = None
                 subject_name = None
                 resolved = {}
@@ -1515,33 +1582,22 @@ def main():
                                 f"[{resolved.get('syllabus_code', '')} {resolved.get('chapter_name') or ''}]",
                                 COLORS.GREEN,
                             )
+                            paper_key = resolved.get("paper_key")
+                            paper_name = resolved.get("paper_name")
                             subject_id = resolved.get("subject_id")
                             subject_name = resolved.get("subject_name")
                         else:
-                            conn = get_connection()
-                            cur = conn.cursor(dictionary=True)
-                            cur.execute("""
-                                SELECT s.id, s.name, p.display_name AS paper_name
-                                FROM subjects s
-                                JOIN papers p ON p.paper_key = s.paper
-                                JOIN syllabi sy ON sy.id = p.syllabus_id
-                                WHERE s.active = 1 AND sy.syllabus_key = %s
-                                ORDER BY p.display_order, s.chapter, s.name
-                            """, (syllabus_key,))
-                            subs = cur.fetchall()
-                            cur.close()
-                            conn.close()
-                            if subs:
-                                print("\nSubjects:")
-                                for i, sub in enumerate(subs, 1):
-                                    print(f"  {i}. [{sub['paper_name']}] {sub['name']}")
-                                sub_in = input("Pick subject # (blank to skip): ").strip()
-                                if sub_in.isdigit() and 1 <= int(sub_in) <= len(subs):
-                                    subject_id = subs[int(sub_in) - 1]["id"]
-                                    subject_name = subs[int(sub_in) - 1]["name"]
+                            if code_in:
+                                print_colored(f"  [!] Code '{code_in}' not found — pick a subject manually:", COLORS.YELLOW)
+                            picked_sub = _pick_subject_for_syllabus(syllabus_key)
+                            if picked_sub:
+                                paper_key = picked_sub["paper_key"]
+                                paper_name = picked_sub["paper_name"]
+                                subject_id = picked_sub["id"]
+                                subject_name = picked_sub["name"]
 
                 title = input("Optional label/title (blank = subject): ").strip() or None
-                task_title = input("Optional default task text (blank to skip): ").strip() or None
+                task_id, task_title, _ = _prompt_task()
                 try:
                     new_id = sp.add_slot(
                         duration_min=dur_min,
@@ -1551,13 +1607,14 @@ def main():
                         title=title,
                         session_type=stype,
                         syllabus_key=syllabus_key,
-                        paper_key=resolved.get("paper_key"),
-                        paper_name=resolved.get("paper_name"),
+                        paper_key=paper_key,
+                        paper_name=paper_name,
                         syllabus_code=resolved.get("syllabus_code"),
                         subject_id=subject_id,
                         subject_name=subject_name,
                         chapter_id=resolved.get("chapter_id"),
                         chapter_name=resolved.get("chapter_name"),
+                        task_id=task_id,
                         task_title=task_title,
                     )
                     end_s = sp.fmt_time(sp.compute_end_time(start_in, dur_min))
@@ -1596,11 +1653,24 @@ def main():
                     if not cur_slot:
                         print_colored("[!] Slot not found.", COLORS.RED)
                         continue
-                    print("Leave blank to keep current value:")
+                    print_colored(f"\nEditing Slot #{sid}: {_format_slot_meta(cur_slot)}", COLORS.CYAN)
+                    print(f"  Syllabus : {cur_slot.get('syllabus_display') or '(none)'}")
+                    print(f"  Paper    : {cur_slot.get('paper_display') or '(none)'}")
+                    print(f"  Subject  : {cur_slot.get('subject_display') or '(none)'}")
+                    print(f"  Code     : {cur_slot.get('syllabus_code') or '(none)'}")
+                    print(f"  Chapter  : {cur_slot.get('chapter_display') or '(none)'}")
+                    print(f"  Task     : {cur_slot.get('task_display') or '(none)'}")
+                    print("\nLeave blank to keep current value:")
+
                     fields = {}
                     d_in = input(f"Day 0=Sun..6=Sat or 'daily' [{cur_slot['day_label']}]: ").strip()
                     if d_in:
-                        fields["day_of_week"] = sp.parse_day(d_in)
+                        try:
+                            fields["day_of_week"] = sp.parse_day(d_in)
+                            fields["specific_date"] = None
+                        except ValueError as e:
+                            print_colored(f"[!] {e}", COLORS.RED)
+                            continue
                     st_in = input(f"Start HH:MM [{cur_slot['start_str']}]: ").strip()
                     if st_in:
                         fields["start_time"] = st_in
@@ -1610,9 +1680,25 @@ def main():
                     tp_in = input(f"Session type [{cur_slot['session_type']}]: ").strip()
                     if tp_in:
                         fields["session_type"] = tp_in
-                    code_in = input(f"Syllabus code [{cur_slot.get('syllabus_code') or ''}]: ").strip()
-                    if code_in and cur_slot.get("syllabus_key"):
-                        res = sp.resolve_syllabus_code(cur_slot["syllabus_key"], code_in)
+
+                    syllabi = get_syllabi(active_only=True)
+                    target_skey = cur_slot.get("syllabus_key")
+                    if syllabi:
+                        cur_s_disp = cur_slot.get("syllabus_display") or "(none)"
+                        if input(f"Change syllabus? [{cur_s_disp}] (y/N): ").strip().lower() == 'y':
+                            for i, sy in enumerate(syllabi, 1):
+                                print(f"  {i}. {sy['display_name']} ({sy['syllabus_key']})")
+                            sy_in = input("Pick syllabus # (blank to keep): ").strip()
+                            if sy_in.isdigit() and 1 <= int(sy_in) <= len(syllabi):
+                                target_skey = syllabi[int(sy_in) - 1]["syllabus_key"]
+                                fields["syllabus_key"] = target_skey
+
+                    code_in = input(f"Syllabus code [{cur_slot.get('syllabus_code') or ''}] ('clear' to remove): ").strip()
+                    resolved_ok = False
+                    if code_in.lower() == "clear":
+                        fields.update({"syllabus_code": None, "chapter_id": None, "chapter_name": None})
+                    elif code_in and target_skey:
+                        res = sp.resolve_syllabus_code(target_skey, code_in)
                         if res:
                             fields.update({
                                 "paper_key": res.get("paper_key"),
@@ -1623,16 +1709,47 @@ def main():
                                 "chapter_id": res.get("chapter_id"),
                                 "chapter_name": res.get("chapter_name"),
                             })
-                            print_colored(f"  [✓] Resolved: {res.get('paper_name')} · {res.get('subject_name')} [{res.get('syllabus_code')} {res.get('chapter_name') or ''}]", COLORS.GREEN)
-                    t_in = input(f"Title [{cur_slot.get('title') or ''}]: ").strip()
-                    if t_in:
+                            resolved_ok = True
+                            print_colored(
+                                f"  [✓] Resolved: {res.get('paper_name')} · {res.get('subject_name')} "
+                                f"[{res.get('syllabus_code')} {res.get('chapter_name') or ''}]",
+                                COLORS.GREEN,
+                            )
+                        else:
+                            print_colored(f"  [!] Code '{code_in}' not found in syllabus '{target_skey}'.", COLORS.YELLOW)
+
+                    if not resolved_ok and target_skey:
+                        cur_sub_lbl = f"{cur_slot.get('paper_display') or ''} · {cur_slot.get('subject_display') or '(none)'}".strip(" ·")
+                        if input(f"Change Paper/Subject manually? [{cur_sub_lbl}] (y/N): ").strip().lower() == 'y':
+                            picked_sub = _pick_subject_for_syllabus(target_skey)
+                            if picked_sub:
+                                fields.update({
+                                    "paper_key": picked_sub["paper_key"],
+                                    "paper_name": picked_sub["paper_name"],
+                                    "subject_id": picked_sub["id"],
+                                    "subject_name": picked_sub["name"],
+                                    "syllabus_code": None,
+                                    "chapter_id": None,
+                                    "chapter_name": None,
+                                })
+
+                    t_in = input(f"Title [{cur_slot.get('title') or ''}] ('clear' to remove): ").strip()
+                    if t_in.lower() == "clear":
+                        fields["title"] = None
+                    elif t_in:
                         fields["title"] = t_in
-                    tk_in = input(f"Task [{cur_slot.get('task_display') or ''}]: ").strip()
-                    if tk_in:
-                        fields["task_title"] = tk_in
+
+                    tk_id, tk_title, tk_changed = _prompt_task(cur_slot.get("task_display") or "")
+                    if tk_changed:
+                        fields["task_id"] = tk_id
+                        fields["task_title"] = tk_title
+
                     if fields:
-                        sp.update_slot(sid, **fields)
-                        print_colored(f"[✓] Updated slot #{sid}.", COLORS.GREEN)
+                        try:
+                            sp.update_slot(sid, **fields)
+                            print_colored(f"[✓] Updated slot #{sid}.", COLORS.GREEN)
+                        except ValueError as e:
+                            print_colored(f"[!] {e}", COLORS.RED)
                     else:
                         print_colored("[i] No changes made.", COLORS.YELLOW)
 
