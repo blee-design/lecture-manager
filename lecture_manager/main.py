@@ -1591,6 +1591,29 @@ def main():
                     return None, None, False
                 return None, val, True
 
+            def _print_timetable_summary(slot_list, label):
+                from collections import defaultdict
+                active_slots = [s for s in slot_list if s.get("is_active")]
+                paused_cnt = len(slot_list) - len(active_slots)
+                total_min = sum(int(s.get("duration_min") or 0) for s in active_slots)
+                total_pom = sum(int(s.get("est_pomodoros") or 0) for s in active_slots)
+                hrs, mins = divmod(total_min, 60)
+                by_type = defaultdict(int)
+                for s in active_slots:
+                    by_type[s.get("session_type") or "study"] += int(s.get("duration_min") or 0)
+                type_parts = []
+                for stype, m in sorted(by_type.items(), key=lambda x: -x[1]):
+                    th, tm = divmod(m, 60)
+                    dur_s = f"{th}h {tm}m" if th else f"{tm}m"
+                    type_parts.append(f"{stype}: {dur_s}")
+                paused_s = f" (+{paused_cnt} paused)" if paused_cnt else ""
+                type_s = f"  |  {', '.join(type_parts)}" if type_parts else ""
+                print_colored(
+                    f"\n  📊 {label}: {len(active_slots)} active slot(s){paused_s} • "
+                    f"{hrs}h {mins}m (~{total_pom} pom){type_s}",
+                    COLORS.CYAN,
+                )
+
             if ch == '1':
                 info = sp.get_current_and_next_slot(plan_name=plan)
                 dow = sp.today_dow()
@@ -1616,6 +1639,7 @@ def main():
                     s for s in sp.list_slots(plan_name=plan, include_inactive=True)
                     if s["day_of_week"] in (dow, None) and not s["specific_date"]
                 ]
+
                 if not slots:
                     print("  (No slots scheduled for today.)")
                 else:
@@ -1624,6 +1648,7 @@ def main():
                         flag = "✓" if s["is_active"] else "⏸"
                         print(f"  [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
                               f"{s['session_type']:<9} | {_format_slot_meta(s)}")
+                    _print_timetable_summary(slots, "Today Total")
 
             elif ch == '2':
                 slots = sp.list_slots(plan_name=plan, include_inactive=True)
@@ -1638,6 +1663,7 @@ def main():
                         flag = "✓" if s["is_active"] else "⏸"
                         print(f"    [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
                               f"{s['session_type']:<9} | {_format_slot_meta(s)}")
+                    _print_timetable_summary(slots, "Weekly Total")
 
             elif ch == '3':
                 today_d = sp.today_dow()
