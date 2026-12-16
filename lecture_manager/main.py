@@ -1640,8 +1640,9 @@ def main():
                               f"{s['session_type']:<9} | {_format_slot_meta(s)}")
 
             elif ch == '3':
+                today_d = sp.today_dow()
                 print("\nDay (0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, or 'daily'):")
-                day_raw = input("Day [0=Sun]: ").strip() or "0"
+                day_raw = input(f"Day [{today_d}={sp.DAY_SHORT[today_d]}]: ").strip() or str(today_d)
                 try:
                     dow = sp.parse_day(day_raw)
                 except ValueError as e:
