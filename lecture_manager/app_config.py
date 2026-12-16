@@ -24,6 +24,8 @@ DEFAULT_SETTINGS = [
      "Seconds before a paused/saved Pomodoro session expires (7200 = 2h)"),
     ("pomodoro_sound_enabled", True, "Pomodoro", "bool",
      "Play completion sound when a Pomodoro work/break phase finishes"),
+    ("pomodoro_default_work_min", 25, "Pomodoro", "int",
+     "Default Pomodoro work duration (min) used by Study Timetable & CLI"),
     ("pomodoro_timetable_enabled", False, "Pomodoro", "bool",
      "Auto-load Pomodoro session type, syllabus, subject, and task from Study Timetable"),
     ("pomodoro_timetable_plan", "Default", "Pomodoro", "str",

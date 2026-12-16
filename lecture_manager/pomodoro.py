@@ -2517,9 +2517,10 @@ class PomodoroApp:
                 "monthly_goal_hours": row.get("monthly_goal_hours", 40), # new
             }
         return {
-            "work_min":25, "short_break_min":5, "long_break_min":15,
-            "cycles_before_long":4, "daily_goal":12,
-            "weekly_goal_hours":10, "monthly_goal_hours":40
+            "work_min": int(get_setting("pomodoro_default_work_min", 25)),
+            "short_break_min": 5, "long_break_min": 15,
+            "cycles_before_long": 4, "daily_goal": 12,
+            "weekly_goal_hours": 10, "monthly_goal_hours": 40,
         }
 
     def save_config(self, config):
@@ -2538,6 +2539,7 @@ class PomodoroApp:
         conn.commit()
         cursor.close()
         conn.close()
+        set_setting("pomodoro_default_work_min", int(config["work_min"]))
 
     def load_log(self):
         conn = get_connection()

@@ -189,7 +189,24 @@ def check_overlap(plan_name, day_of_week, specific_date, start_t, duration_min, 
     return hit
 
 
-def _enrich_slot(row, work_min=25):
+def get_default_work_min():
+    """Return configured Pomodoro work_min from pomodoro_settings, falling back to app_config."""
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT work_min FROM pomodoro_settings WHERE id = 1")
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        if row and row[0] and int(row[0]) > 0:
+            return int(row[0])
+    except Exception:
+        pass
+    val = get_setting("pomodoro_default_work_min", 25)
+    return int(val) if val and int(val) > 0 else 25
+
+
+def _enrich_slot(row, work_min=None):
     """Attach human-readable display fields and estimated Pomodoro count."""
     if not row:
         return None
@@ -202,7 +219,7 @@ def _enrich_slot(row, work_min=25):
     else:
         row["day_label"] = DAY_NAMES[int(row["day_of_week"])]
 
-    w = row.get("work_min") or work_min or 25
+    w = row.get("work_min") or work_min or get_default_work_min()
     row["est_pomodoros"] = max(1, round(int(row["duration_min"]) / w))
     row["paper_display"] = row.get("db_paper_name") or row.get("paper_name") or ""
     row["subject_display"] = row.get("db_subject_name") or row.get("subject_name") or ""
@@ -212,7 +229,9 @@ def _enrich_slot(row, work_min=25):
     return row
 
 
-def list_slots(plan_name=None, day_of_week="ALL", include_inactive=False, work_min=25):
+def list_slots(plan_name=None, day_of_week="ALL", include_inactive=False, work_min=None):
+    if work_min is None:
+        work_min = get_default_work_min()
     """List timetable slots joined with syllabi, papers, subjects, chapters, and pomodoro_tasks."""
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
@@ -646,7 +665,9 @@ def copy_day(source_day, target_days, plan_name="Default", overwrite=False):
     return created
 
 
-def get_current_and_next_slot(now=None, plan_name=None, preview_minutes=15, work_min=25):
+def get_current_and_next_slot(now=None, plan_name=None, preview_minutes=15, work_min=None):
+    if work_min is None:
+        work_min = get_default_work_min()
     """
     Return {'enabled': bool, 'plan': str, 'current': slot|None, 'next': slot|None, 'within_preview': bool}.
     Priority: specific_date=today > day_of_week=today_dow() > daily (NULL).
