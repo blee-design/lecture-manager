@@ -1725,7 +1725,25 @@ def main():
                         task_title=task_title,
                     )
                     end_s = sp.fmt_time(sp.compute_end_time(start_in, dur_min))
-                    print_colored(f"[✓] Added slot #{new_id}: {start_in}–{end_s} ({dur_min}m)", COLORS.GREEN)
+                    print_colored(f"\n[✓] Added slot #{new_id}: {start_in}–{end_s} ({dur_min}m)", COLORS.GREEN, bold=True)
+                    added_slot = next((s for s in sp.list_slots(plan_name=plan, include_inactive=True) if s["id"] == new_id), None)
+                    if added_slot:
+                        print(f"    Plan     : {added_slot.get('plan_name') or plan}")
+                        print(f"    Day      : {added_slot.get('day_label')}")
+                        print(f"    Type     : {added_slot.get('session_type')} (~{added_slot.get('est_pomodoros')}p)")
+                        if added_slot.get('syllabus_display'):
+                            print(f"    Syllabus : {added_slot['syllabus_display']}")
+                        if added_slot.get('paper_display'):
+                            print(f"    Paper    : {added_slot['paper_display']}")
+                        if added_slot.get('subject_display'):
+                            print(f"    Subject  : {added_slot['subject_display']}")
+                        if added_slot.get('syllabus_code'):
+                            chap_s = f" ({added_slot['chapter_display']})" if added_slot.get('chapter_display') else ""
+                            print(f"    Code     : {added_slot['syllabus_code']}{chap_s}")
+                        if added_slot.get('title'):
+                            print(f"    Title    : {added_slot['title']}")
+                        if added_slot.get('task_display'):
+                            print(f"    Task     : {added_slot['task_display']}")
                 except ValueError as e:
                     print_colored(f"[!] {e}", COLORS.RED)
 
