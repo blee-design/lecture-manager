@@ -1929,7 +1929,7 @@ def main():
                         else:
                             print_colored(f"  [!] Code '{code_in}' not found in syllabus '{target_skey}'.", COLORS.YELLOW)
 
-                    if not resolved_ok and target_skey:
+                    if not resolved_ok and target_skey and code_in.lower() != "clear":
                         cur_sub_lbl = cur_slot.get("subject_display") or "(none)"
                         if input(f"Change subject manually? [{cur_sub_lbl}] (y/N): ").strip().lower() == 'y':
                             cur_pkey = fields.get("paper_key", cur_slot.get("paper_key"))
@@ -1954,6 +1954,32 @@ def main():
                                         f"  [✓] Generated: {picked_sub['paper_name']} · {picked_sub['name']} [{gen_code}{chap_lbl}]",
                                         COLORS.GREEN,
                                     )
+                        elif cur_slot.get("subject_id"):
+                            cur_ch_lbl = cur_slot.get("chapter_display") or "(none)"
+                            if input(f"Change chapter? [{cur_ch_lbl}] (y/N): ").strip().lower() == 'y':
+                                conn = get_connection()
+                                cur = conn.cursor(dictionary=True)
+                                cur.execute("SELECT chapter FROM subjects WHERE id = %s", (cur_slot["subject_id"],))
+                                srow = cur.fetchone()
+                                cur.close()
+                                conn.close()
+                                s_code = srow["chapter"] if srow else None
+                                ch_id, ch_name, gen_code = _pick_chapter_for_subject(
+                                    cur_slot["subject_id"],
+                                    subject_code=s_code,
+                                )
+                                if ch_id is not None or gen_code:
+                                    fields.update({
+                                        "chapter_id": ch_id,
+                                        "chapter_name": ch_name,
+                                        "syllabus_code": gen_code,
+                                    })
+                                    if gen_code:
+                                        chap_lbl = f" {ch_name}" if ch_name else ""
+                                        print_colored(
+                                            f"  [✓] Generated: {cur_sub_lbl} [{gen_code}{chap_lbl}]",
+                                            COLORS.GREEN,
+                                        )
 
                     t_in = input(f"Title [{cur_slot.get('title') or ''}] ('clear' to remove): ").strip()
                     if t_in.lower() == "clear":
