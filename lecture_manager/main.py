@@ -1618,6 +1618,40 @@ def main():
                     return None, None, False
                 return None, val, True
 
+            def _pick_session_type(current_type=None, allow_keep=False):
+                stypes = list(get_setting(
+                    "pomodoro_session_types",
+                    ["study", "class", "revision", "pretest", "exam", "quiz", "newspaper"],
+                ))
+                default_val = current_type or stypes[0]
+                while True:
+                    print("\nSession types:")
+                    for i, t in enumerate(stypes, 1):
+                        mark = " (current)" if (allow_keep and t == current_type) else ""
+                        print(f"  {i}. {t}{mark}")
+                    add_idx = len(stypes) + 1
+                    print(f"  {add_idx}. + Add new session type")
+                    raw = input(f"Pick session type # [{default_val}]: ").strip()
+                    if not raw:
+                        return default_val
+                    if raw.isdigit():
+                        idx = int(raw)
+                        if 1 <= idx <= len(stypes):
+                            return stypes[idx - 1]
+                        if idx == add_idx:
+                            new_t = input("New session type name (blank to cancel): ").strip().lower()
+                            if new_t:
+                                if new_t not in stypes:
+                                    stypes.append(new_t)
+                                    set_setting("pomodoro_session_types", stypes)
+                                    print_colored(f"  [✓] Saved session type '{new_t}'.", COLORS.GREEN)
+                                return new_t
+                            continue
+                    lower = raw.lower()
+                    if lower in [s.lower() for s in stypes]:
+                        return next(s for s in stypes if s.lower() == lower)
+                    print_colored(f"  [!] Invalid choice '{raw}'. Enter 1–{add_idx} or an existing name.", COLORS.YELLOW)
+
             def _print_timetable_summary(slot_list, label):
                 from collections import defaultdict
                 active_slots = [s for s in slot_list if s.get("is_active")]
@@ -1712,9 +1746,7 @@ def main():
                     print_colored(f"[!] {e}", COLORS.RED)
                     continue
 
-                stypes = get_setting("pomodoro_session_types", ["study", "class", "revision", "pretest", "exam", "quiz", "newspaper"])
-                print("Session types:", ", ".join(stypes))
-                stype = input(f"Session type [{stypes[0]}]: ").strip() or stypes[0]
+                stype = _pick_session_type()
 
                 syllabi = get_syllabi(active_only=True)
                 syllabus_key = None
@@ -1875,9 +1907,9 @@ def main():
                     dur_in = input(f"Duration min [{cur_slot['duration_min']}]: ").strip()
                     if dur_in.isdigit():
                         fields["duration_min"] = int(dur_in)
-                    tp_in = input(f"Session type [{cur_slot['session_type']}]: ").strip()
-                    if tp_in:
-                        fields["session_type"] = tp_in
+                    picked_type = _pick_session_type(current_type=cur_slot['session_type'], allow_keep=True)
+                    if picked_type != cur_slot['session_type']:
+                        fields["session_type"] = picked_type
 
                     syllabi = get_syllabi(active_only=True)
                     target_skey = cur_slot.get("syllabus_key")
