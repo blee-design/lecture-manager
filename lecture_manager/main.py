@@ -1918,7 +1918,41 @@ def main():
                     if fields:
                         try:
                             sp.update_slot(sid, **fields)
-                            print_colored(f"[✓] Updated slot #{sid}.", COLORS.GREEN)
+                            new_slot = next(
+                                (s for s in sp.list_slots(plan_name=plan, include_inactive=True) if s["id"] == sid),
+                                None,
+                            )
+                            if new_slot:
+                                diff_fields = [
+                                    ("Day", "day_label"),
+                                    ("Start", "start_str"),
+                                    ("Duration", "duration_min"),
+                                    ("End", "end_str"),
+                                    ("Type", "session_type"),
+                                    ("Syllabus", "syllabus_display"),
+                                    ("Paper", "paper_display"),
+                                    ("Subject", "subject_display"),
+                                    ("Code", "syllabus_code"),
+                                    ("Chapter", "chapter_display"),
+                                    ("Title", "title"),
+                                    ("Task", "task_display"),
+                                ]
+                                changes = []
+                                for label, key in diff_fields:
+                                    old_val = cur_slot.get(key)
+                                    new_val = new_slot.get(key)
+                                    if old_val != new_val:
+                                        old_s = f"{old_val}m" if key == "duration_min" and old_val is not None else (old_val or "(none)")
+                                        new_s = f"{new_val}m" if key == "duration_min" and new_val is not None else (new_val or "(none)")
+                                        changes.append(f"  {label:<9}: {old_s} → {new_s}")
+                                if changes:
+                                    print_colored(f"[✓] Updated slot #{sid}:", COLORS.GREEN)
+                                    for line in changes:
+                                        print_colored(line, COLORS.CYAN)
+                                else:
+                                    print_colored(f"[i] No changes made to slot #{sid} (values unchanged).", COLORS.YELLOW)
+                            else:
+                                print_colored(f"[✓] Updated slot #{sid}.", COLORS.GREEN)
                         except ValueError as e:
                             print_colored(f"[!] {e}", COLORS.RED)
                     else:
