@@ -1704,11 +1704,24 @@ def main():
                 if not slots:
                     print("  (No slots scheduled for today.)")
                 else:
+                    cur_id = info["current"]["id"] if info["current"] else None
+                    next_id = info["next"]["id"] if info["next"] else None
                     print()
                     for s in slots:
                         flag = "✓" if s["is_active"] else "⏸"
-                        print(f"  [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
-                              f"{s['session_type']:<9} | {_format_slot_meta(s)}")
+                        line = (
+                            f"  [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} "
+                            f"({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
+                            f"{s['session_type']:<9} | {_format_slot_meta(s)}"
+                        )
+                        if cur_id is not None and s["id"] == cur_id:
+                            print_colored(f"▶ {line.lstrip()}", COLORS.GREEN, bold=True)
+                        elif next_id is not None and s["id"] == next_id:
+                            print_colored(f"⏳ {line.lstrip()}", COLORS.BLUE)
+                        elif not s["is_active"]:
+                            print_colored(line, COLORS.YELLOW)
+                        else:
+                            print(line)
                     _print_timetable_summary(slots, "Today Total")
 
             elif ch == '2':
@@ -1716,14 +1729,28 @@ def main():
                 if not slots:
                     print_colored("\n  (No slots in this plan yet.)", COLORS.YELLOW)
                 else:
+                    info = sp.get_current_and_next_slot(plan_name=plan)
+                    cur_id = info["current"]["id"] if info["current"] else None
+                    next_id = info["next"]["id"] if info["next"] else None
                     last_day = object()
                     for s in slots:
                         if s["day_label"] != last_day:
                             last_day = s["day_label"]
                             print_colored(f"\n  ── {last_day} ──", COLORS.CYAN, bold=True)
                         flag = "✓" if s["is_active"] else "⏸"
-                        print(f"    [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
-                              f"{s['session_type']:<9} | {_format_slot_meta(s)}")
+                        line = (
+                            f"    [{flag}] #{s['id']:<3} {s['start_str']}–{s['end_str']} "
+                            f"({s['duration_min']:>3}m, ~{s['est_pomodoros']}p) | "
+                            f"{s['session_type']:<9} | {_format_slot_meta(s)}"
+                        )
+                        if cur_id is not None and s["id"] == cur_id:
+                            print_colored(f"  ▶ {line.lstrip()}", COLORS.GREEN, bold=True)
+                        elif next_id is not None and s["id"] == next_id:
+                            print_colored(f"  ⏳ {line.lstrip()}", COLORS.BLUE)
+                        elif not s["is_active"]:
+                            print_colored(line, COLORS.YELLOW)
+                        else:
+                            print(line)
                     _print_timetable_summary(slots, "Weekly Total")
 
             elif ch == '3':
