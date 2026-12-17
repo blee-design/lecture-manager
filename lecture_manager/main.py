@@ -1457,7 +1457,7 @@ def main():
                 cur = conn.cursor(dictionary=True)
                 if paper_key:
                     cur.execute("""
-                        SELECT s.id, s.name, p.paper_key, p.display_name AS paper_name
+                        SELECT s.id, s.name, s.chapter AS subject_code, p.paper_key, p.display_name AS paper_name
                         FROM subjects s
                         JOIN papers p ON p.paper_key = s.paper
                         JOIN syllabi sy ON sy.id = p.syllabus_id
@@ -1466,7 +1466,7 @@ def main():
                     """, (skey, paper_key))
                 else:
                     cur.execute("""
-                        SELECT s.id, s.name, p.paper_key, p.display_name AS paper_name
+                        SELECT s.id, s.name, s.chapter AS subject_code, p.paper_key, p.display_name AS paper_name
                         FROM subjects s
                         JOIN papers p ON p.paper_key = s.paper
                         JOIN syllabi sy ON sy.id = p.syllabus_id
@@ -1486,6 +1486,33 @@ def main():
                 if sub_in.isdigit() and 1 <= int(sub_in) <= len(subs):
                     return subs[int(sub_in) - 1]
                 return None
+
+            def _pick_chapter_for_subject(subject_id, subject_code=None):
+                conn = get_connection()
+                cur = conn.cursor(dictionary=True)
+                cur.execute("""
+                    SELECT id, chapter_code, name
+                    FROM chapters
+                    WHERE subject_id = %s AND active = 1
+                    ORDER BY chapter_code, name
+                """, (subject_id,))
+                chaps = cur.fetchall()
+                cur.close()
+                conn.close()
+                if not chaps:
+                    return None, None, subject_code
+                print("\nChapters:")
+                for i, c in enumerate(chaps, 1):
+                    code_lbl = f"[{c['chapter_code']}] " if c.get("chapter_code") else ""
+                    print(f"  {i}. {code_lbl}{c['name']}")
+                ch_in = input("Pick chapter # (blank to skip): ").strip()
+                if ch_in.isdigit() and 1 <= int(ch_in) <= len(chaps):
+                    chosen = chaps[int(ch_in) - 1]
+                    c_code = str(chosen["chapter_code"]).strip() if chosen.get("chapter_code") else ""
+                    s_code = str(subject_code).strip() if subject_code else ""
+                    gen_code = f"{s_code}.{c_code}" if (s_code and c_code) else (s_code or c_code or None)
+                    return chosen["id"], chosen["name"], gen_code
+                return None, None, (str(subject_code).strip() if subject_code else None)
 
             def _build_task_cache(skey):
                 cache = {}
@@ -1729,6 +1756,25 @@ def main():
                                 paper_name = picked_sub["paper_name"]
                                 subject_id = picked_sub["id"]
                                 subject_name = picked_sub["name"]
+                                ch_id, ch_name, gen_code = _pick_chapter_for_subject(
+                                    subject_id,
+                                    subject_code=picked_sub.get("subject_code"),
+                                )
+                                resolved = {
+                                    "paper_key": paper_key,
+                                    "paper_name": paper_name,
+                                    "subject_id": subject_id,
+                                    "subject_name": subject_name,
+                                    "chapter_id": ch_id,
+                                    "chapter_name": ch_name,
+                                    "syllabus_code": gen_code,
+                                }
+                                if gen_code:
+                                    chap_lbl = f" {ch_name}" if ch_name else ""
+                                    print_colored(
+                                        f"  [✓] Generated: {paper_name} · {subject_name} [{gen_code}{chap_lbl}]",
+                                        COLORS.GREEN,
+                                    )
 
                 title = input("Optional label/title (blank = subject): ").strip() or None
                 task_id, task_title, _ = _prompt_task(syllabus_key=syllabus_key, subject_name=subject_name)
@@ -1889,15 +1935,25 @@ def main():
                             cur_pkey = fields.get("paper_key", cur_slot.get("paper_key"))
                             picked_sub = _pick_subject_for_syllabus(target_skey, paper_key=cur_pkey)
                             if picked_sub:
+                                ch_id, ch_name, gen_code = _pick_chapter_for_subject(
+                                    picked_sub["id"],
+                                    subject_code=picked_sub.get("subject_code"),
+                                )
                                 fields.update({
                                     "paper_key": picked_sub["paper_key"],
                                     "paper_name": picked_sub["paper_name"],
                                     "subject_id": picked_sub["id"],
                                     "subject_name": picked_sub["name"],
-                                    "syllabus_code": None,
-                                    "chapter_id": None,
-                                    "chapter_name": None,
+                                    "syllabus_code": gen_code,
+                                    "chapter_id": ch_id,
+                                    "chapter_name": ch_name,
                                 })
+                                if gen_code:
+                                    chap_lbl = f" {ch_name}" if ch_name else ""
+                                    print_colored(
+                                        f"  [✓] Generated: {picked_sub['paper_name']} · {picked_sub['name']} [{gen_code}{chap_lbl}]",
+                                        COLORS.GREEN,
+                                    )
 
                     t_in = input(f"Title [{cur_slot.get('title') or ''}] ('clear' to remove): ").strip()
                     if t_in.lower() == "clear":
