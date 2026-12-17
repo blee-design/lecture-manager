@@ -498,6 +498,139 @@ def _resolve_subject_details(subject_id=None, syllabus_key=None, subject_name=No
     return row or {}
 
 
+def _time_to_min(t):
+    pt = parse_time_val(t)
+    return pt.hour * 60 + pt.minute
+
+
+def _min_to_str(m):
+    m = m % (24 * 60)
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def plan_cascade_shift(
+    slot_id,
+    new_start_time,
+    new_duration_min,
+    plan_name=None,
+    day_of_week=None,
+    specific_date=None,
+    fixed_types=("class",),
+    max_keep_gap=15,
+):
+    """Compute minimal downstream shifts when updating a slot causes overlaps.
+
+    Preserves small buffers (<= max_keep_gap minutes), stops at the first
+    gap large enough to absorb the overflow, and flags fixed session types
+    (e.g. 'class') or midnight overflows as blockers.
+    """
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    cur.execute("SELECT * FROM study_timetable WHERE id = %s", (slot_id,))
+    existing = cur.fetchone()
+    if not existing:
+        cur.close()
+        conn.close()
+        return {"shifts": [], "blockers": []}
+
+    p_name = plan_name if plan_name is not None else existing["plan_name"]
+    dow = day_of_week if day_of_week is not None else existing["day_of_week"]
+    sdate = specific_date if specific_date is not None else existing["specific_date"]
+
+    where = ["plan_name = %s", "is_active = 1", "id != %s"]
+    params = [p_name, slot_id]
+    if sdate is not None:
+        where.append("specific_date = %s")
+        params.append(sdate)
+    else:
+        where.append("specific_date IS NULL")
+        if dow is None:
+            where.append("day_of_week IS NULL")
+        else:
+            where.append("day_of_week = %s")
+            params.append(dow)
+
+    cur.execute(
+        f"SELECT id, title, session_type, start_time, end_time, duration_min "
+        f"FROM study_timetable WHERE {' AND '.join(where)} "
+        f"ORDER BY start_time, id",
+        tuple(params),
+    )
+    others = cur.fetchall()
+    cur.close()
+    conn.close()
+
+    new_start_min = _time_to_min(new_start_time)
+    new_end_min = new_start_min + int(new_duration_min)
+    old_end_min = _time_to_min(existing["end_time"])
+
+    shifts = []
+    blockers = []
+    if new_end_min > 24 * 60:
+        blockers.append(f"Slot #{slot_id} extends past midnight.")
+
+    cursor_end = new_end_min
+    orig_prev_end = old_end_min
+    fixed_set = {t.lower() for t in (fixed_types or ())}
+
+    for s in others:
+        s_start = _time_to_min(s["start_time"])
+        s_dur = int(s["duration_min"])
+        s_end = s_start + s_dur
+
+        if s_end <= new_start_min:
+            continue
+        if s_start >= cursor_end:
+            break
+
+        raw_gap = s_start - orig_prev_end
+        keep_gap = raw_gap if (0 <= raw_gap <= max_keep_gap) else 0
+        shifted_start = cursor_end + keep_gap
+        shifted_end = shifted_start + s_dur
+
+        is_fixed = (s.get("session_type") or "").lower() in fixed_set
+        if is_fixed:
+            blockers.append(
+                f"Hits fixed '{s['session_type']}' slot #{s['id']} ({_min_to_str(s_start)}–{_min_to_str(s_end)})."
+            )
+        if shifted_end > 24 * 60:
+            blockers.append(f"Slot #{s['id']} would extend past midnight.")
+
+        shifts.append({
+            "id": s["id"],
+            "title": s.get("title") or "",
+            "session_type": s.get("session_type") or "study",
+            "old_start": _min_to_str(s_start),
+            "old_end": _min_to_str(s_end),
+            "new_start": _min_to_str(shifted_start),
+            "new_end": _min_to_str(shifted_end),
+            "gap_min": keep_gap,
+            "duration_min": s_dur,
+            "is_fixed": is_fixed,
+        })
+        cursor_end = shifted_end
+        orig_prev_end = s_end
+
+    return {"shifts": shifts, "blockers": blockers}
+
+
+def apply_cascade_shift(shifts):
+    """Apply planned start/end shifts in a single DB transaction."""
+    if not shifts:
+        return 0
+    conn = get_connection()
+    cur = conn.cursor()
+    for sh in shifts:
+        cur.execute(
+            "UPDATE study_timetable SET start_time = %s, end_time = %s WHERE id = %s",
+            (f"{sh['new_start']}:00", f"{sh['new_end']}:00", sh["id"]),
+        )
+    conn.commit()
+    cur.close()
+    conn.close()
+    return len(shifts)
+
+
 def update_slot(slot_id, allow_overlap=False, **fields):
     """Update a timetable slot, recalculating end_time and auto-resolving syllabus/subject fields."""
     if not fields:

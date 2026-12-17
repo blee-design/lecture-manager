@@ -2069,8 +2069,51 @@ def main():
                         fields["task_title"] = tk_title
 
                     if fields:
+                        cascade_shifts = []
+                        time_or_day_changed = any(
+                            k in fields for k in ("start_time", "duration_min", "day_of_week", "specific_date")
+                        )
+                        if time_or_day_changed:
+                            target_start = fields.get("start_time", cur_slot["start_str"])
+                            target_dur = int(fields.get("duration_min", cur_slot["duration_min"]))
+                            target_dow = fields["day_of_week"] if "day_of_week" in fields else cur_slot.get("day_of_week")
+                            target_sdate = fields["specific_date"] if "specific_date" in fields else cur_slot.get("specific_date")
+                            cplan = sp.plan_cascade_shift(
+                                sid,
+                                target_start,
+                                target_dur,
+                                plan_name=plan,
+                                day_of_week=target_dow,
+                                specific_date=target_sdate,
+                            )
+                            if cplan["shifts"]:
+                                print_colored(
+                                    f"\n[!] Time change overlaps {len(cplan['shifts'])} following slot(s):",
+                                    COLORS.YELLOW,
+                                    bold=True,
+                                )
+                                for sh in cplan["shifts"]:
+                                    tag = " [FIXED]" if sh["is_fixed"] else ""
+                                    gap_s = f" (keeps {sh['gap_min']}m gap)" if sh["gap_min"] else ""
+                                    print(
+                                        f"  #{sh['id']:<3} {sh['session_type']:<8} "
+                                        f"{sh['old_start']}–{sh['old_end']} → {sh['new_start']}–{sh['new_end']}"
+                                        f"{gap_s}{tag}"
+                                    )
+                                for b in cplan["blockers"]:
+                                    print_colored(f"  ⚠ {b}", COLORS.RED)
+                                if input("Apply smart cascade shift? (y/N): ").strip().lower() != "y":
+                                    print_colored("[i] Update cancelled (no slots changed).", COLORS.YELLOW)
+                                    continue
+                                cascade_shifts = cplan["shifts"]
+
                         try:
-                            sp.update_slot(sid, **fields)
+                            if cascade_shifts:
+                                sp.update_slot(sid, allow_overlap=True, **fields)
+                                moved = sp.apply_cascade_shift(cascade_shifts)
+                                print_colored(f"[✓] Cascaded {moved} slot(s).", COLORS.CYAN)
+                            else:
+                                sp.update_slot(sid, **fields)
                             new_slot = next(
                                 (s for s in sp.list_slots(plan_name=plan, include_inactive=True) if s["id"] == sid),
                                 None,
