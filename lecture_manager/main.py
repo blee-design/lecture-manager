@@ -1738,7 +1738,8 @@ def main():
 
                 default_start = sp.fmt_time(sp.get_next_start_time(plan, dow))
                 start_in = input(f"Start time HH:MM [{default_start}]: ").strip() or default_start
-                dur_in = input("Duration in minutes [60]: ").strip() or "60"
+                default_dur = str(sp.get_default_work_min())
+                dur_in = input(f"Duration in minutes [{default_dur}]: ").strip() or default_dur
                 try:
                     dur_min = int(dur_in)
                     sp.parse_time_val(start_in)
