@@ -1809,7 +1809,8 @@ def main():
                                         COLORS.GREEN,
                                     )
 
-                title = input("Optional label/title (blank = subject): ").strip() or None
+                default_title = resolved.get("chapter_name") or subject_name or ""
+                title = input(f"Optional label/title [{default_title or 'none'}]: ").strip() or (default_title or None)
                 task_id, task_title, _ = _prompt_task(syllabus_key=syllabus_key, subject_name=subject_name)
                 try:
                     new_id = sp.add_slot(
@@ -2014,11 +2015,21 @@ def main():
                                             COLORS.GREEN,
                                         )
 
-                    t_in = input(f"Title [{cur_slot.get('title') or ''}] ('clear' to remove): ").strip()
+                    default_title = (
+                        cur_slot.get("title")
+                        or fields.get("chapter_name")
+                        or cur_slot.get("chapter_display")
+                        or fields.get("subject_name")
+                        or cur_slot.get("subject_display")
+                        or ""
+                    )
+                    t_in = input(f"Title [{default_title or 'none'}] ('clear' to remove): ").strip()
                     if t_in.lower() == "clear":
                         fields["title"] = None
                     elif t_in:
                         fields["title"] = t_in
+                    elif not cur_slot.get("title") and default_title:
+                        fields["title"] = default_title
 
                     cur_subj = fields.get("subject_name", cur_slot.get("subject_display"))
                     tk_id, tk_title, tk_changed = _prompt_task(
