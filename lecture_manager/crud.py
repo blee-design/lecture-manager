@@ -1,4 +1,3 @@
-
 import os
 import subprocess
 import mysql.connector
@@ -1551,86 +1550,99 @@ def show_embed_link():
         print(f"Embed URL (mirror) : {get_embed_link(row[1])}")
     print()
 
+def _update_video_title_with_retry(conn, cursor, record_id, title):
+    """Commit a single video_title update, retrying once on MariaDB errno 1020."""
+    for attempt in range(2):
+        try:
+            cursor.execute(
+                f"UPDATE {TABLE_NAME} SET video_title = %s WHERE id = %s",
+                (title, record_id),
+            )
+            conn.commit()
+            return
+        except mysql.connector.errors.DatabaseError as e:
+            if e.errno == 1020 and attempt == 0:
+                conn.rollback()
+                continue
+            raise
+
+
 def refresh_titles():
     print("\n" + "═" * 50)
     print_colored("  REFRESH VIDEO TITLES", COLORS.CYAN, bold=True)
     print("═" * 50)
-    choice = input(color_text("Refresh all? (y/n, or enter video ID for single): ", COLORS.MAGENTA)).strip()
+    print("  1. All records")
+    print("  2. Only NULL / empty titles")
+    print("  3. Specific DB ID")
+    print("  4. Specific YouTube video ID or URL")
+    print("  0. Cancel")
+    print("─" * 50)
+    choice = input(color_text("Choose option (0-4): ", COLORS.MAGENTA)).strip()
 
-    if choice.lower() == 'y':
-        conn = get_connection()
-        cursor = conn.cursor()
-        try:
-            cursor.execute(f"SELECT id, video_id FROM {TABLE_NAME}")
+    if choice == '0' or not choice:
+        print_colored("Cancelled.", COLORS.YELLOW)
+        return
+
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        if choice == '1':
+            cursor.execute(f"SELECT id, video_id FROM {TABLE_NAME} ORDER BY id")
             rows = cursor.fetchall()
             conn.commit()  # release read snapshot before slow network calls
-
-            if not rows:
-                print_colored("[i] No records.", COLORS.YELLOW)
+        elif choice == '2':
+            cursor.execute(
+                f"SELECT id, video_id FROM {TABLE_NAME} "
+                f"WHERE video_title IS NULL OR TRIM(video_title) = '' "
+                f"ORDER BY id"
+            )
+            rows = cursor.fetchall()
+            conn.commit()
+        elif choice == '3':
+            raw_id = input(color_text("Enter DB ID: ", COLORS.MAGENTA)).strip()
+            if not raw_id.isdigit():
+                print_colored("[!] Invalid DB ID.", COLORS.RED)
                 return
-
-            updated = 0
-            for id_, vid in rows:
-                title = fetch_youtube_title(vid)
-                if not title:
-                    continue
-                for attempt in range(2):
-                    try:
-                        cursor.execute(
-                            f"UPDATE {TABLE_NAME} SET video_title = %s WHERE id = %s",
-                            (title, id_),
-                        )
-                        conn.commit()
-                        updated += 1
-                        print(f"  Updated {vid} -> '{title}'")
-                        break
-                    except mysql.connector.errors.DatabaseError as e:
-                        if e.errno == 1020 and attempt == 0:
-                            conn.rollback()
-                            continue
-                        raise
-            print_colored(f"[✓] Updated {updated} records.", COLORS.GREEN)
-        finally:
-            cursor.close()
-            conn.close()
-    else:
-        video_id = extract_video_id(choice)
-        if not video_id:
-            print_colored("[!] Invalid input.", COLORS.RED)
+            cursor.execute(f"SELECT id, video_id FROM {TABLE_NAME} WHERE id = %s", (int(raw_id),))
+            rows = cursor.fetchall()
+            conn.commit()
+        elif choice == '4':
+            raw_vid = input(color_text("Enter YouTube Video ID or URL: ", COLORS.MAGENTA)).strip()
+            video_id = extract_video_id(raw_vid)
+            if not video_id:
+                print_colored("[!] Invalid YouTube video ID or URL.", COLORS.RED)
+                return
+            cursor.execute(f"SELECT id, video_id FROM {TABLE_NAME} WHERE video_id = %s", (video_id,))
+            rows = cursor.fetchall()
+            conn.commit()
+        else:
+            print_colored("[!] Invalid option.", COLORS.RED)
             return
 
-        conn = get_connection()
-        cursor = conn.cursor()
-        try:
-            cursor.execute(f"SELECT id FROM {TABLE_NAME} WHERE video_id = %s", (video_id,))
-            row = cursor.fetchone()
-            conn.commit()  # release read snapshot before fetching title
+        if not rows:
+            print_colored("[i] No matching records found.", COLORS.YELLOW)
+            return
 
-            if not row:
-                print_colored("[!] Video ID not found.", COLORS.RED)
-                return
-
-            title = fetch_youtube_title(video_id)
+        print_colored(f"[i] Refreshing {len(rows)} record(s)...", COLORS.BLUE)
+        updated = 0
+        failed = 0
+        for id_, vid in rows:
+            if not vid:
+                failed += 1
+                continue
+            title = fetch_youtube_title(vid)
             if title:
-                for attempt in range(2):
-                    try:
-                        cursor.execute(
-                            f"UPDATE {TABLE_NAME} SET video_title = %s WHERE video_id = %s",
-                            (title, video_id),
-                        )
-                        conn.commit()
-                        print_colored(f"[✓] Updated title for {video_id} to '{title}'", COLORS.GREEN)
-                        break
-                    except mysql.connector.errors.DatabaseError as e:
-                        if e.errno == 1020 and attempt == 0:
-                            conn.rollback()
-                            continue
-                        raise
+                _update_video_title_with_retry(conn, cursor, id_, title)
+                updated += 1
+                print(f"  [#{id_}] Updated {vid} -> '{title}'")
             else:
-                print_colored("[!] Could not fetch title.", COLORS.RED)
-        finally:
-            cursor.close()
-            conn.close()
+                failed += 1
+                print_colored(f"  [#{id_}] Could not fetch title for {vid}", COLORS.YELLOW)
+
+        print_colored(f"[✓] Updated {updated} record(s), failed/skipped {failed}.", COLORS.GREEN)
+    finally:
+        cursor.close()
+        conn.close()
 
 # ========== SEARCH ==========
 def search_lectures():
