@@ -1408,8 +1408,8 @@ def main():
             print("─" * 58)
             print("  1. 📅 View today's schedule")
             print("  2. 📆 View weekly timetable (Sun–Sat)")
-            print("  3. ➕ Add timetable slot (auto-chained)")
-            print("  4. 📋 Copy day routine (e.g. Sun → Mon–Fri)")
+            print("  3. ➕ Add timetable slot (date/today/tomorrow/weekly)")
+            print("  4. 📋 Copy day routine (to weekdays or today/tomorrow/date)")
             print("  5. ✏️ Edit / Toggle / Delete slot")
             print("  6. 🔧 Toggle autoload ON/OFF or switch plan")
             print("  7. 📤 Export timetable / Full backup (JSON)")
@@ -1676,9 +1676,18 @@ def main():
                 )
 
             if ch == '1':
+                from datetime import date as _date
                 info = sp.get_current_and_next_slot(plan_name=plan)
+                today_date = _date.today()
                 dow = sp.today_dow()
-                print_colored(f"\nToday: {sp.DAY_NAMES[dow]} (Plan: {plan})", COLORS.CYAN, bold=True)
+                slots, is_override = sp.get_effective_slots_for_date(
+                    today_date, plan_name=plan, include_inactive=True
+                )
+                mode_lbl = "Custom Date Override" if is_override else "Weekly Routine"
+                print_colored(
+                    f"\nToday: {sp.DAY_NAMES[dow]} ({today_date})  [{mode_lbl} | Plan: {plan}]",
+                    COLORS.CYAN, bold=True
+                )
                 if info["current"]:
                     c = info["current"]
                     print_colored(
@@ -1696,10 +1705,6 @@ def main():
                         f"{n['session_type']} | {_format_slot_meta(n)}",
                         COLORS.BLUE,
                     )
-                slots = [
-                    s for s in sp.list_slots(plan_name=plan, include_inactive=True)
-                    if s["day_of_week"] in (dow, None) and not s["specific_date"]
-                ]
 
                 if not slots:
                     print("  (No slots scheduled for today.)")
@@ -1754,16 +1759,17 @@ def main():
                     _print_timetable_summary(slots, "Weekly Total")
 
             elif ch == '3':
+                from datetime import date as _date
                 today_d = sp.today_dow()
-                print("\nDay (0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, or 'daily'):")
-                day_raw = input(f"Day [{today_d}={sp.DAY_SHORT[today_d]}]: ").strip() or str(today_d)
+                print("\nDay/Date (0=Sun..6=Sat, 'daily', 'today', 'tomorrow', or YYYY-MM-DD):")
+                day_raw = input(f"Day/Date [today ({_date.today()})]: ").strip() or "today"
                 try:
-                    dow = sp.parse_day(day_raw)
+                    dow, sdate = sp.parse_day_or_date(day_raw)
                 except ValueError as e:
                     print_colored(f"[!] {e}", COLORS.RED)
                     continue
 
-                default_start = sp.fmt_time(sp.get_next_start_time(plan, dow))
+                default_start = sp.fmt_time(sp.get_next_start_time(plan, dow, sdate))
                 start_in = input(f"Start time HH:MM [{default_start}]: ").strip() or default_start
                 default_dur = str(sp.get_default_work_min())
                 dur_in = input(f"Duration in minutes [{default_dur}]: ").strip() or default_dur
@@ -1845,6 +1851,7 @@ def main():
                         start_time=start_in,
                         plan_name=plan,
                         day_of_week=dow,
+                        specific_date=sdate,
                         title=title,
                         session_type=stype,
                         syllabus_key=syllabus_key,
@@ -1882,13 +1889,27 @@ def main():
                     print_colored(f"[!] {e}", COLORS.RED)
 
             elif ch == '4':
-                src_raw = input("Copy FROM day (0=Sun..6=Sat) [0]: ").strip() or "0"
-                dst_raw = input("Copy TO days comma-separated [1,2,3,4,5]: ").strip() or "1,2,3,4,5"
-                ov = input("Overwrite existing slots on target days? (y/N): ").strip().lower() == 'y'
+                src_raw = input("Copy FROM (0=Sun..6=Sat, 'daily', 'today', 'tomorrow', YYYY-MM-DD) [0]: ").strip() or "0"
+                dst_raw = input("Copy TO (comma-separated: e.g. tomorrow, 2026-12-27, or 1,2,3,4,5) [tomorrow]: ").strip() or "tomorrow"
+                ov = input("Overwrite existing slots on target(s)? (y/N): ").strip().lower() == 'y'
                 try:
-                    src_d = sp.parse_day(src_raw)
-                    dst_ds = [sp.parse_day(x) for x in dst_raw.split(",") if x.strip()]
-                    cnt = sp.copy_day(src_d, dst_ds, plan_name=plan, overwrite=ov)
+                    src_dow, src_date = sp.parse_day_or_date(src_raw)
+                    targets = [x.strip() for x in dst_raw.split(",") if x.strip()]
+                    dst_days = []
+                    dst_dates = []
+                    for t in targets:
+                        td, ts = sp.parse_day_or_date(t)
+                        if ts is not None:
+                            dst_dates.append(ts)
+                        else:
+                            dst_days.append(td)
+                    cnt = 0
+                    if dst_days and src_date is None:
+                        cnt += sp.copy_day(src_dow, dst_days, plan_name=plan, overwrite=ov)
+                    elif dst_days and src_date is not None:
+                        print_colored("[!] Copying from a specific date to weekdays is not supported; use a target date.", COLORS.YELLOW)
+                    for target_dt in dst_dates:
+                        cnt += sp.copy_to_date(src_raw, target_dt, plan_name=plan, overwrite=ov)
                     print_colored(f"[✓] Copied {cnt} slot(s).", COLORS.GREEN)
                 except ValueError as e:
                     print_colored(f"[!] {e}", COLORS.RED)
@@ -1922,11 +1943,12 @@ def main():
                     print("\nLeave blank to keep current value:")
 
                     fields = {}
-                    d_in = input(f"Day 0=Sun..6=Sat or 'daily' [{cur_slot['day_label']}]: ").strip()
+                    d_in = input(f"Day/Date (0=Sun..6=Sat, 'daily', 'today', 'tomorrow', YYYY-MM-DD) [{cur_slot['day_label']}]: ").strip()
                     if d_in:
                         try:
-                            fields["day_of_week"] = sp.parse_day(d_in)
-                            fields["specific_date"] = None
+                            new_dow, new_sdate = sp.parse_day_or_date(d_in)
+                            fields["day_of_week"] = new_dow
+                            fields["specific_date"] = new_sdate
                         except ValueError as e:
                             print_colored(f"[!] {e}", COLORS.RED)
                             continue

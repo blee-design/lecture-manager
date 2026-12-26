@@ -3824,7 +3824,7 @@ class PomodoroApp:
 
         enabled_var = tk.BooleanVar(value=sp.is_timetable_enabled())
         plan_var = tk.StringVar(value=sp.get_active_plan())
-        day_var = tk.StringVar(value=sp.DAY_NAMES[sp.today_dow()])
+        day_var = tk.StringVar(value="Today")
 
         def _toggle_enabled():
             set_setting("pomodoro_timetable_enabled", enabled_var.get())
@@ -3845,7 +3845,7 @@ class PomodoroApp:
         )
         plan_cb.pack(side='left', padx=6, pady=10)
 
-        day_opts = ["All Days", "Daily"] + sp.DAY_NAMES
+        day_opts = ["All Days", "Today", "Tomorrow", "Daily"] + sp.DAY_NAMES
         day_cb = ctk.CTkComboBox(
             top, values=day_opts, variable=day_var, width=130,
             fg_color=PALETTE['card_hover'], border_color=PALETTE['border'],
@@ -3867,13 +3867,18 @@ class PomodoroApp:
         listbox.pack(fill='both', expand=True, padx=10, pady=10)
         slot_ids = []
 
-        def _selected_dow():
-            v = day_var.get()
+        def _selected_day_and_date():
+            v = (day_var.get() or "").strip()
             if v == "All Days":
-                return "ALL"
+                return "ALL", None
             if v == "Daily":
-                return None
-            return sp.DAY_NAMES.index(v)
+                return None, None
+            if v in sp.DAY_NAMES:
+                return sp.DAY_NAMES.index(v), None
+            try:
+                return sp.parse_day_or_date(v)
+            except ValueError:
+                return None, datetime.now().date()
 
         slots_by_id = {}
 
@@ -3881,8 +3886,21 @@ class PomodoroApp:
             listbox.delete(0, tk.END)
             slot_ids.clear()
             slots_by_id.clear()
-            dow = _selected_dow()
-            rows = sp.list_slots(plan_name=plan_var.get(), day_of_week=dow, include_inactive=True, work_min=self.config.get("work_min", 25))
+            dow, sdate = _selected_day_and_date()
+            wm = self.config.get("work_min", 25)
+            if sdate is not None:
+                rows, is_ov = sp.get_effective_slots_for_date(
+                    sdate, plan_name=plan_var.get(), include_inactive=True, work_min=wm
+                )
+                header = (
+                    f"── {sdate} (Custom Date Override) ──"
+                    if is_ov
+                    else f"── {sdate} (Showing weekly routine — add slot to override) ──"
+                )
+                listbox.insert(tk.END, header)
+                slot_ids.append(None)
+            else:
+                rows = sp.list_slots(plan_name=plan_var.get(), day_of_week=dow, include_inactive=True, work_min=wm)
             for s in rows:
                 flag = "✓" if s["is_active"] else "⏸"
                 parts = [x for x in (s.get("syllabus_display"), s.get("paper_display"), s.get("subject_display") or s.get("title")) if x]
@@ -3905,17 +3923,17 @@ class PomodoroApp:
         dur_entry.pack(side='left', padx=4, pady=10)
 
         def _prefill_chain():
-            dow = _selected_dow()
+            dow, sdate = _selected_day_and_date()
             if dow == "ALL":
-                dow = sp.today_dow()
-            nxt_t = sp.fmt_time(sp.get_next_start_time(plan_var.get(), dow))
+                dow, sdate = None, datetime.now().date()
+            nxt_t = sp.fmt_time(sp.get_next_start_time(plan_var.get(), dow, sdate))
             start_entry.delete(0, tk.END)
             start_entry.insert(0, nxt_t)
 
         def _add_from_current():
-            dow = _selected_dow()
+            dow, sdate = _selected_day_and_date()
             if dow == "ALL":
-                dow = sp.today_dow()
+                dow, sdate = None, datetime.now().date()
             st = start_entry.get().strip() or None
             try:
                 dur = int(dur_entry.get().strip() or "60")
@@ -3929,6 +3947,7 @@ class PomodoroApp:
                     start_time=st,
                     plan_name=plan_var.get(),
                     day_of_week=dow,
+                    specific_date=sdate,
                     session_type=self.type_var.get(),
                     syllabus_key=skey,
                     subject_name=sub_name,
@@ -3946,6 +3965,8 @@ class PomodoroApp:
             if not sel:
                 return
             sid = slot_ids[sel[0]]
+            if sid is None:
+                return
             s = slots_by_id.get(sid)
             if not s:
                 return
@@ -3985,9 +4006,9 @@ class PomodoroApp:
                 syll_disp_to_key[r["syllabus_display"]] = r["syllabus_key"]
                 syll_key_to_disp[r["syllabus_key"]] = r["syllabus_display"]
 
-            _elbl(0, "Day")
-            e_day = tk.StringVar(value=s["day_label"] if s["day_label"] in ("Daily", *sp.DAY_NAMES) else sp.DAY_NAMES[sp.today_dow()])
-            ctk.CTkComboBox(card, values=["Daily"] + sp.DAY_NAMES, variable=e_day, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text']).grid(row=0, column=1, sticky='ew', padx=(0, 14), pady=6)
+            _elbl(0, "Day / Date")
+            e_day = tk.StringVar(value=s["day_label"] or "Today")
+            ctk.CTkComboBox(card, values=["Today", "Tomorrow", "Daily"] + sp.DAY_NAMES, variable=e_day, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text']).grid(row=0, column=1, sticky='ew', padx=(0, 14), pady=6)
 
             _elbl(1, "Start (HH:MM)")
             e_start = ctk.CTkEntry(card, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
@@ -4138,7 +4159,7 @@ class PomodoroApp:
 
             def _save_edit():
                 try:
-                    dow_val = sp.parse_day(e_day.get())
+                    dow_val, sdate_val = sp.parse_day_or_date(e_day.get())
                     st_val = e_start.get().strip()
                     dur_val = int(e_dur.get().strip())
                     skey_val = syll_disp_to_key.get(e_syll.get())
@@ -4158,7 +4179,7 @@ class PomodoroApp:
 
                     upd = {
                         "day_of_week": dow_val,
-                        "specific_date": None,
+                        "specific_date": sdate_val,
                         "start_time": st_val,
                         "duration_min": dur_val,
                         "session_type": e_type.get().strip() or "study",
@@ -4196,7 +4217,7 @@ class PomodoroApp:
 
         def _toggle_sel():
             sel = listbox.curselection()
-            if not sel:
+            if not sel or slot_ids[sel[0]] is None:
                 return
             sp.toggle_slot(slot_ids[sel[0]])
             _refresh()
@@ -4204,7 +4225,7 @@ class PomodoroApp:
 
         def _delete_sel():
             sel = listbox.curselection()
-            if not sel:
+            if not sel or slot_ids[sel[0]] is None:
                 return
             sp.delete_slot(slot_ids[sel[0]])
             _refresh()

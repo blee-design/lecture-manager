@@ -69,6 +69,30 @@ def parse_day(value):
     raise ValueError(f"Unrecognized day: {value}")
 
 
+def parse_day_or_date(value):
+    """Parse weekday ('0'..'6', 'sun', 'daily') OR date ('today', 'tomorrow', 'YYYY-MM-DD').
+
+    Returns (day_of_week, specific_date) where specific_date is datetime.date or None.
+    """
+    if isinstance(value, datetime):
+        return None, value.date()
+    if isinstance(value, date):
+        return None, value
+    if value is None:
+        return None, None
+    s = str(value).strip().lower()
+    if s == "today":
+        return None, date.today()
+    if s in ("tomorrow", "tmr", "tmrw"):
+        return None, date.today() + timedelta(days=1)
+    if s == "yesterday":
+        return None, date.today() - timedelta(days=1)
+    # Try ISO date YYYY-MM-DD
+    if re.match(r'^\d{4}-\d{2}-\d{2}$', s):
+        return None, date.fromisoformat(s)
+    return parse_day(value), None
+
+
 def parse_time_val(val):
     """Normalize TIME / timedelta / 'HH:MM' into datetime.time."""
     if isinstance(val, time):
@@ -229,7 +253,7 @@ def _enrich_slot(row, work_min=None):
     return row
 
 
-def list_slots(plan_name=None, day_of_week="ALL", include_inactive=False, work_min=None):
+def list_slots(plan_name=None, day_of_week="ALL", specific_date=None, include_inactive=False, work_min=None):
     if work_min is None:
         work_min = get_default_work_min()
     """List timetable slots joined with syllabi, papers, subjects, chapters, and pomodoro_tasks."""
@@ -243,7 +267,12 @@ def list_slots(plan_name=None, day_of_week="ALL", include_inactive=False, work_m
         params.append(plan_name)
     if not include_inactive:
         where.append("t.is_active = 1")
-    if day_of_week != "ALL":
+    if specific_date is not None:
+        if isinstance(specific_date, str):
+            specific_date = date.fromisoformat(specific_date.strip())
+        where.append("t.specific_date = %s")
+        params.append(specific_date)
+    elif day_of_week != "ALL":
         if day_of_week is None:
             where.append("t.day_of_week IS NULL AND t.specific_date IS NULL")
         else:
@@ -798,6 +827,103 @@ def copy_day(source_day, target_days, plan_name="Default", overwrite=False):
     return created
 
 
+def get_effective_slots_for_date(target_date=None, plan_name="Default", include_inactive=False, work_min=None):
+    """Return (slots, is_date_override) for target_date.
+
+    If target_date has at least one active specific_date slot in plan_name,
+    those specific_date slots completely replace the recurring weekly/daily routine.
+    Otherwise, returns recurring slots matching target_date's weekday or Daily (NULL).
+    """
+    if target_date is None:
+        target_date = date.today()
+    elif isinstance(target_date, str):
+        target_date = date.fromisoformat(target_date.strip())
+    elif isinstance(target_date, datetime):
+        target_date = target_date.date()
+
+    date_slots = list_slots(
+        plan_name=plan_name,
+        specific_date=target_date,
+        include_inactive=include_inactive,
+        work_min=work_min,
+    )
+    if any(s.get("is_active") for s in date_slots):
+        return date_slots, True
+
+    dow = today_dow(target_date)
+    all_recurring = list_slots(
+        plan_name=plan_name,
+        day_of_week="ALL",
+        include_inactive=include_inactive,
+        work_min=work_min,
+    )
+    recurring_slots = [
+        s for s in all_recurring
+        if s.get("specific_date") is None and s.get("day_of_week") in (dow, None)
+    ]
+    recurring_slots.sort(key=lambda s: parse_time_val(s["start_time"]))
+    return recurring_slots, False
+
+
+def copy_to_date(source, target_date, plan_name="Default", overwrite=False):
+    """Clone active slots from a weekday (0..6 / 'daily') or another date to target_date."""
+    if isinstance(target_date, str):
+        _, target_date = parse_day_or_date(target_date)
+    if not isinstance(target_date, date):
+        raise ValueError(f"Invalid target date: {target_date}")
+
+    src_dow, src_date = parse_day_or_date(source)
+    if src_date is not None:
+        src_slots = list_slots(plan_name=plan_name, specific_date=src_date, include_inactive=False)
+    else:
+        src_slots = list_slots(plan_name=plan_name, day_of_week=src_dow, include_inactive=False)
+
+    if not src_slots:
+        return 0
+
+    if overwrite:
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "DELETE FROM study_timetable WHERE plan_name=%s AND specific_date=%s",
+            (plan_name, target_date),
+        )
+        conn.commit()
+        cur.close()
+        conn.close()
+
+    created = 0
+    for s in src_slots:
+        try:
+            add_slot(
+                duration_min=s["duration_min"],
+                start_time=s["start_time"],
+                plan_name=plan_name,
+                day_of_week=None,
+                specific_date=target_date,
+                title=s["title"],
+                session_type=s["session_type"],
+                syllabus_key=s["syllabus_key"],
+                paper_key=s.get("paper_key"),
+                paper_name=s.get("paper_name"),
+                syllabus_code=s.get("syllabus_code"),
+                subject_id=s["subject_id"],
+                subject_name=s["subject_name"],
+                chapter_id=s.get("chapter_id"),
+                chapter_name=s.get("chapter_name"),
+                task_id=s["task_id"],
+                task_title=s["task_title"],
+                work_min=s["work_min"],
+                short_break_min=s["short_break_min"],
+                long_break_min=s["long_break_min"],
+                allow_overlap=not overwrite,
+            )
+            created += 1
+        except ValueError:
+            pass
+    return created
+
+
 def get_current_and_next_slot(now=None, plan_name=None, preview_minutes=15, work_min=None):
     if work_min is None:
         work_min = get_default_work_min()
@@ -844,9 +970,13 @@ def get_current_and_next_slot(now=None, plan_name=None, preview_minutes=15, work
           )
         ORDER BY priority_rank ASC, t.start_time ASC
     """, (today_date, dow, active_plan, today_date, dow))
-    candidates = [_enrich_slot(r, work_min=work_min) for r in cur.fetchall()]
+    all_candidates = [_enrich_slot(r, work_min=work_min) for r in cur.fetchall()]
     cur.close()
     conn.close()
+
+    # If today has any active date-specific override, ignore recurring weekly/daily slots
+    override_slots = [s for s in all_candidates if s.get("specific_date") == today_date]
+    candidates = override_slots if override_slots else all_candidates
 
     current_slot = None
     next_slot = None
