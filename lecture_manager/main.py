@@ -2064,21 +2064,21 @@ def main():
                                             COLORS.GREEN,
                                         )
 
-                    default_title = (
-                        cur_slot.get("title")
-                        or fields.get("chapter_name")
+                    auto_title = (
+                        fields.get("chapter_name")
                         or cur_slot.get("chapter_display")
                         or fields.get("subject_name")
                         or cur_slot.get("subject_display")
                         or ""
                     )
-                    t_in = input(f"Title [{default_title or 'none'}] ('clear' to remove): ").strip()
+                    default_title = cur_slot.get("title") or auto_title
+                    t_in = input(f"Title [{default_title or 'none'}] ('clear' to reset from syllabus): ").strip()
                     if t_in.lower() == "clear":
-                        fields["title"] = None
+                        fields["title"] = auto_title or None
                     elif t_in:
                         fields["title"] = t_in
-                    elif not cur_slot.get("title") and default_title:
-                        fields["title"] = default_title
+                    elif not cur_slot.get("title") and auto_title:
+                        fields["title"] = auto_title
 
                     cur_subj = fields.get("subject_name", cur_slot.get("subject_display"))
                     tk_id, tk_title, tk_changed = _prompt_task(
