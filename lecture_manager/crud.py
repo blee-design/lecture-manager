@@ -1556,50 +1556,81 @@ def refresh_titles():
     print_colored("  REFRESH VIDEO TITLES", COLORS.CYAN, bold=True)
     print("═" * 50)
     choice = input(color_text("Refresh all? (y/n, or enter video ID for single): ", COLORS.MAGENTA)).strip()
+
     if choice.lower() == 'y':
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute(f"SELECT id, video_id FROM {TABLE_NAME}")
-        rows = cursor.fetchall()
-        if not rows:
-            print_colored("[i] No records.", COLORS.YELLOW)
+        try:
+            cursor.execute(f"SELECT id, video_id FROM {TABLE_NAME}")
+            rows = cursor.fetchall()
+            conn.commit()  # release read snapshot before slow network calls
+
+            if not rows:
+                print_colored("[i] No records.", COLORS.YELLOW)
+                return
+
+            updated = 0
+            for id_, vid in rows:
+                title = fetch_youtube_title(vid)
+                if not title:
+                    continue
+                for attempt in range(2):
+                    try:
+                        cursor.execute(
+                            f"UPDATE {TABLE_NAME} SET video_title = %s WHERE id = %s",
+                            (title, id_),
+                        )
+                        conn.commit()
+                        updated += 1
+                        print(f"  Updated {vid} -> '{title}'")
+                        break
+                    except mysql.connector.errors.DatabaseError as e:
+                        if e.errno == 1020 and attempt == 0:
+                            conn.rollback()
+                            continue
+                        raise
+            print_colored(f"[✓] Updated {updated} records.", COLORS.GREEN)
+        finally:
             cursor.close()
             conn.close()
-            return
-        updated = 0
-        for id_, vid in rows:
-            title = fetch_youtube_title(vid)
-            if title:
-                cursor.execute(f"UPDATE {TABLE_NAME} SET video_title = %s WHERE id = %s", (title, id_))
-                updated += 1
-                print(f"  Updated {vid} -> '{title}'")
-        conn.commit()
-        cursor.close()
-        conn.close()
-        print_colored(f"[✓] Updated {updated} records.", COLORS.GREEN)
     else:
         video_id = extract_video_id(choice)
         if not video_id:
             print_colored("[!] Invalid input.", COLORS.RED)
             return
+
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute(f"SELECT id FROM {TABLE_NAME} WHERE video_id = %s", (video_id,))
-        row = cursor.fetchone()
-        if not row:
-            print_colored("[!] Video ID not found.", COLORS.RED)
+        try:
+            cursor.execute(f"SELECT id FROM {TABLE_NAME} WHERE video_id = %s", (video_id,))
+            row = cursor.fetchone()
+            conn.commit()  # release read snapshot before fetching title
+
+            if not row:
+                print_colored("[!] Video ID not found.", COLORS.RED)
+                return
+
+            title = fetch_youtube_title(video_id)
+            if title:
+                for attempt in range(2):
+                    try:
+                        cursor.execute(
+                            f"UPDATE {TABLE_NAME} SET video_title = %s WHERE video_id = %s",
+                            (title, video_id),
+                        )
+                        conn.commit()
+                        print_colored(f"[✓] Updated title for {video_id} to '{title}'", COLORS.GREEN)
+                        break
+                    except mysql.connector.errors.DatabaseError as e:
+                        if e.errno == 1020 and attempt == 0:
+                            conn.rollback()
+                            continue
+                        raise
+            else:
+                print_colored("[!] Could not fetch title.", COLORS.RED)
+        finally:
             cursor.close()
             conn.close()
-            return
-        title = fetch_youtube_title(video_id)
-        if title:
-            cursor.execute(f"UPDATE {TABLE_NAME} SET video_title = %s WHERE video_id = %s", (title, video_id))
-            conn.commit()
-            print_colored(f"[✓] Updated title for {video_id} to '{title}'", COLORS.GREEN)
-        else:
-            print_colored("[!] Could not fetch title.", COLORS.RED)
-        cursor.close()
-        conn.close()
 
 # ========== SEARCH ==========
 def search_lectures():
