@@ -308,7 +308,9 @@ def add_lecture():
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     cursor.execute(f"""
-        SELECT id, video_id, mirror_video_id FROM {TABLE_NAME}
+        SELECT id, video_id, mirror_video_id, syllabus_id, subject,
+               chapter, topic, lecturer, nepali_date, time, video_title
+        FROM {TABLE_NAME}
         WHERE video_id = %s OR mirror_video_id = %s
     """, (video_id, video_id))
     existing = cursor.fetchall()
@@ -324,11 +326,34 @@ def add_lecture():
             msg = "as a primary video ID"
         else:
             msg = "as a mirror ID"
-        print_colored(f"[!] Video ID {video_id} already exists {msg}. Use UPDATE to modify.", COLORS.YELLOW)
+        print_colored(f"\n[!] Video ID {video_id} already exists {msg}. Use UPDATE to modify.", COLORS.YELLOW)
+        for row in existing:
+            print("  ────────────────────────────────────────────────")
+            print(f"  DB ID    : {row['id']}")
+            print(f"  Syllabus : {clean_field(row.get('syllabus_id'))}")
+            print(f"  Subject  : {clean_field(row.get('subject'))}")
+            print(f"  Chapter  : {clean_field(row.get('chapter')) or '(none)'}")
+            if row.get('topic'):
+                print(f"  Topic    : {clean_field(row.get('topic'))}")
+            print(f"  Lecturer : {clean_field(row.get('lecturer'))}")
+            print(f"  Date     : {clean_field(row.get('nepali_date'))}  |  Time: {clean_field(row.get('time'))}")
+            if row.get('video_title'):
+                print(f"  Title    : {row['video_title'][:80]}")
+        print("  ────────────────────────────────────────────────")
         return
 
     # ---- Fetch title and parse ----
     title = fetch_youtube_title(video_id) or ""
+    if not title:
+        print_colored(
+            f"\n[!] Could not fetch title for '{video_id}'. "
+            "The video may not exist, may be private/deleted, or cookies/network failed.",
+            COLORS.YELLOW,
+        )
+        proceed = input(color_text("Continue adding anyway? (y/N): ", COLORS.MAGENTA)).strip().lower()
+        if proceed != 'y':
+            print_colored("Cancelled.", COLORS.YELLOW)
+            return
     parsed = parse_lecture_title(title)
 
     # ---- NEW: Upgrade partial names using DB knowledge ----
@@ -1165,20 +1190,41 @@ def update_lecture():
 
             # --- Handle special fields ---
             if field == 'video_id':
-                if not extract_video_id(new_value):
+                extracted = extract_video_id(new_value)
+                if not extracted:
                     print_colored("[!] Invalid ID.", COLORS.RED)
                     continue
+                new_value = extracted
                 conn = get_connection()
-                cursor = conn.cursor()
-                cursor.execute(f"SELECT id FROM {TABLE_NAME} WHERE video_id = %s AND id != %s", (new_value, row['id']))
-                if cursor.fetchone():
-                    print_colored("[!] ID already used.", COLORS.RED)
-                    cursor.close()
-                    conn.close()
-                    continue
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute(f"""
+                    SELECT id, syllabus_id, subject, chapter, lecturer, nepali_date, time, video_title
+                    FROM {TABLE_NAME}
+                    WHERE video_id = %s AND id != %s
+                """, (new_value, row['id']))
+                dup = cursor.fetchone()
                 cursor.close()
                 conn.close()
+                if dup:
+                    print_colored(
+                        f"[!] ID already used by DB #{dup['id']} | "
+                        f"{clean_field(dup.get('syllabus_id'))} | "
+                        f"{clean_field(dup.get('subject'))} | "
+                        f"{clean_field(dup.get('lecturer'))} | "
+                        f"{clean_field(dup.get('nepali_date'))} {clean_field(dup.get('time'))}",
+                        COLORS.RED,
+                    )
+                    continue
                 new_title = fetch_youtube_title(new_value)
+                if not new_title:
+                    print_colored(
+                        f"[!] Could not fetch title for '{new_value}'. "
+                        "The video may not exist, may be private/deleted, or cookies/network failed.",
+                        COLORS.YELLOW,
+                    )
+                    if input(color_text("Update Video ID anyway? (y/N): ", COLORS.MAGENTA)).strip().lower() != 'y':
+                        print_colored("Cancelled.", COLORS.YELLOW)
+                        continue
                 conn = get_connection()
                 cursor = conn.cursor()
                 if new_title:
