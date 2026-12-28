@@ -1573,13 +1573,83 @@ def main():
                     return f"{text} {cache[key]}" if key in cache else text
                 return text
 
-            def _prompt_task(current_display="", syllabus_key=None, subject_name=None):
+            def _find_matching_task(syllabus_key, syllabus_code, paper_key=None, subject_name=None):
+                """Return (task_row, display_text) matching paper + syllabus_code like '01.01', or (None, '')."""
                 import re
-                hint = f" [{current_display}]" if current_display else ""
-                prompt_extra = " (blank=keep, 'clear'=remove, '?'=pick)" if current_display else " (blank=skip, '?'=pick)"
-                val = input(f"Task{hint}{prompt_extra}: ").strip()
-                if not val:
-                    return None, None, False
+                if not syllabus_code:
+                    return None, ""
+                m_code = re.match(r'^(\d{1,2})\.(\d{1,2})$', str(syllabus_code).strip())
+                if not m_code:
+                    return None, ""
+                target_s, target_c = int(m_code.group(1)), int(m_code.group(2))
+
+                target_p_num = None
+                is_pretest = bool(syllabus_key and "pretest" in syllabus_key.lower())
+                if paper_key and "pretest" in paper_key.lower():
+                    is_pretest = True
+
+                conn = get_connection()
+                cur = conn.cursor(dictionary=True)
+                if paper_key and syllabus_key and not is_pretest:
+                    cur.execute("""
+                        SELECT p.paper_key FROM papers p
+                        JOIN syllabi sy ON p.syllabus_id = sy.id
+                        WHERE sy.syllabus_key = %s
+                        ORDER BY p.display_order, p.display_name
+                    """, (syllabus_key,))
+                    non_pre = [
+                        r["paper_key"] for r in cur.fetchall()
+                        if "pretest" not in r["paper_key"].lower()
+                    ]
+                    if paper_key in non_pre:
+                        target_p_num = non_pre.index(paper_key) + 1
+
+                cur.execute("""
+                    SELECT id, task_text, priority FROM pomodoro_tasks
+                    WHERE completed = 0
+                    ORDER BY CASE priority WHEN 1 THEN 0 WHEN 0 THEN 2 ELSE 1 END, priority, task_text ASC
+                """)
+                all_tasks = cur.fetchall()
+                cur.close()
+                conn.close()
+
+                cache = _build_task_cache(syllabus_key)
+                for tk_row in all_tasks:
+                    raw = (tk_row["task_text"] or "").strip()
+                    disp = _resolve_task_display(raw, cache)
+                    if subject_name and subject_name not in disp:
+                        continue
+                    mp = re.match(r'^P(\d+)-([A-Za-z]*)(\d+)\.(\d+)$', raw, re.IGNORECASE)
+                    if mp and not is_pretest:
+                        if target_p_num is not None and int(mp.group(1)) != target_p_num:
+                            continue
+                        if int(mp.group(3)) == target_s and int(mp.group(4)) == target_c:
+                            return tk_row, disp
+                    mpt = re.match(r'^[Pp]retest[\s-]+(\d+)\.(\d+)$', raw, re.IGNORECASE)
+                    if mpt and is_pretest and int(mpt.group(1)) == target_s and int(mpt.group(2)) == target_c:
+                        return tk_row, disp
+                return None, ""
+
+            def _prompt_task(current_display="", syllabus_key=None, subject_name=None, syllabus_code=None, paper_key=None):
+                import re
+                auto_row, auto_disp = (None, "")
+                if not current_display and syllabus_code:
+                    auto_row, auto_disp = _find_matching_task(
+                        syllabus_key, syllabus_code, paper_key=paper_key, subject_name=subject_name
+                    )
+
+                if auto_row:
+                    val = input(f"Task [{auto_disp}] (Enter=use, 'clear'=skip, '?'=pick): ").strip()
+                    if not val:
+                        return auto_row["id"], auto_row["task_text"], True
+                    if val.lower() == "clear":
+                        return None, None, False
+                else:
+                    hint = f" [{current_display}]" if current_display else ""
+                    prompt_extra = " (blank=keep, 'clear'=remove, '?'=pick)" if current_display else " (blank=skip, '?'=pick)"
+                    val = input(f"Task{hint}{prompt_extra}: ").strip()
+                    if not val:
+                        return None, None, False
                 if current_display and val.lower() == "clear":
                     return None, None, True
                 if val == "?":
@@ -1844,7 +1914,12 @@ def main():
 
                 default_title = resolved.get("chapter_name") or subject_name or ""
                 title = input(f"Optional label/title [{default_title or 'none'}]: ").strip() or (default_title or None)
-                task_id, task_title, _ = _prompt_task(syllabus_key=syllabus_key, subject_name=subject_name)
+                task_id, task_title, _ = _prompt_task(
+                    syllabus_key=syllabus_key,
+                    subject_name=subject_name,
+                    syllabus_code=resolved.get("syllabus_code"),
+                    paper_key=paper_key,
+                )
                 try:
                     new_id = sp.add_slot(
                         duration_min=dur_min,

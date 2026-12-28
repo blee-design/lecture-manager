@@ -10,6 +10,32 @@ from .file_manager import organize_video, sync_record_files, detect_paper, get_t
 from .facebook_manager import add_facebook_lecture
 from .upload import upload_video_to_youtube, update_youtube_title
 from .constants import DISPLAY_SEPARATOR
+import urllib.request
+import urllib.error
+import json as _json
+
+
+def check_youtube_video_exists(video_id, timeout=6):
+    """Return (status, title) where status is 'exists', 'missing', 'private', or 'unknown'."""
+    url = (
+        "https://www.youtube.com/oembed"
+        f"?url=https://www.youtube.com/watch?v={video_id}&format=json"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status == 200:
+                data = _json.loads(resp.read().decode("utf-8", errors="replace"))
+                return "exists", data.get("title")
+            return "unknown", None
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404):
+            return "missing", None
+        if e.code in (401, 403):
+            return "private", None
+        return "unknown", None
+    except Exception:
+        return "unknown", None
 
 def _print_grouped_papers(subject_code=None):
     """
@@ -342,18 +368,35 @@ def add_lecture():
         print("  ────────────────────────────────────────────────")
         return
 
-    # ---- Fetch title and parse ----
-    title = fetch_youtube_title(video_id) or ""
-    if not title:
+    # ---- Verify existence, fetch title and parse ----
+    yt_status, oembed_title = check_youtube_video_exists(video_id)
+    title = oembed_title or fetch_youtube_title(video_id) or ""
+
+    if yt_status == "missing":
         print_colored(
-            f"\n[!] Could not fetch title for '{video_id}'. "
-            "The video may not exist, may be private/deleted, or cookies/network failed.",
-            COLORS.YELLOW,
+            f"\n[!] YouTube video '{video_id}' does NOT exist (deleted, removed, or invalid ID).",
+            COLORS.RED,
         )
-        proceed = input(color_text("Continue adding anyway? (y/N): ", COLORS.MAGENTA)).strip().lower()
-        if proceed != 'y':
+        if input(color_text("Continue adding anyway? (y/N): ", COLORS.MAGENTA)).strip().lower() != 'y':
             print_colored("Cancelled.", COLORS.YELLOW)
             return
+    elif yt_status == "private":
+        print_colored(
+            f"\n[!] Video '{video_id}' is private or restricted (cannot fetch title publicly).",
+            COLORS.YELLOW,
+        )
+        if not title and input(color_text("Continue adding anyway? (y/N): ", COLORS.MAGENTA)).strip().lower() != 'y':
+            print_colored("Cancelled.", COLORS.YELLOW)
+            return
+    elif not title:
+        print_colored(
+            f"\n[!] Could not verify/fetch title for '{video_id}' (network or cookie issue).",
+            COLORS.YELLOW,
+        )
+        if input(color_text("Continue adding anyway? (y/N): ", COLORS.MAGENTA)).strip().lower() != 'y':
+            print_colored("Cancelled.", COLORS.YELLOW)
+            return
+
     parsed = parse_lecture_title(title)
 
     # ---- NEW: Upgrade partial names using DB knowledge ----
