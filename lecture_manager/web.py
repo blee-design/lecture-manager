@@ -516,32 +516,27 @@ def lectures():
 
     # ---- Text search (main search box) ----
     if search:
-        search_lower = search.lower()
-        if exact:
-            # Exact match (substring still, but we could make it exact using ==)
-            # For simplicity, we'll keep as substring but user can use quotes in future
-            records = [r for r in records if
-                       search_lower in (r.get('syllabus_id') or '').lower() or
-                       search_lower in (r.get('subject') or '').lower() or
-                       search_lower in (r.get('chapter') or '').lower() or
-                       search_lower in (r.get('topic') or '').lower() or
-                       search_lower in (r.get('lecturer') or '').lower() or
-                       search_lower in (r.get('video_id') or '').lower() or
-                       search_lower in (r.get('mirror_video_id') or '').lower() or
-                       search_lower in (r.get('notes') or '').lower()]
-        else:
-            # Default: search across all fields (already handled above)
-            # But we also want to search in video_title if available
-            records = [r for r in records if
-                       search_lower in (r.get('syllabus_id') or '').lower() or
-                       search_lower in (r.get('subject') or '').lower() or
-                       search_lower in (r.get('chapter') or '').lower() or
-                       search_lower in (r.get('topic') or '').lower() or
-                       search_lower in (r.get('lecturer') or '').lower() or
-                       search_lower in (r.get('video_id') or '').lower() or
-                       search_lower in (r.get('mirror_video_id') or '').lower() or
-                       search_lower in (r.get('notes') or '').lower() or
-                       search_lower in (r.get('video_title') or '').lower()]
+        import re as _re
+        search_lower = search.lower().strip()
+        is_code_query = bool(_re.match(r'^\d{1,2}(?:\.\d{1,2})+(?:-\w+)?$', search_lower))
+
+        def _matches_lecture_search(r):
+            if is_code_query and _syllabus_matches(r.get('syllabus_id'), search_lower):
+                return True
+            if (search_lower in (r.get('syllabus_id') or '').lower() or
+                    search_lower in (r.get('subject') or '').lower() or
+                    search_lower in (r.get('chapter') or '').lower() or
+                    search_lower in (r.get('topic') or '').lower() or
+                    search_lower in (r.get('lecturer') or '').lower() or
+                    search_lower in (r.get('video_id') or '').lower() or
+                    search_lower in (r.get('mirror_video_id') or '').lower() or
+                    search_lower in (r.get('notes') or '').lower()):
+                return True
+            if not exact and search_lower in (r.get('video_title') or '').lower():
+                return True
+            return False
+
+        records = [r for r in records if _matches_lecture_search(r)]
 
     # ---- Sorting (same as before) ----
     reverse = (order == 'desc')
@@ -1167,14 +1162,22 @@ def question_list():
     params = []
 
     if search:
+        import re as _re
         like = f"%{search}%"
-        where_clauses.append("""
+        extra_code = ""
+        extra_params = []
+        if _re.match(r'^\d{1,2}(?:\.\d{1,2})+$', search.strip()):
+            norm_code = ".".join(p.zfill(2) for p in search.strip().split("."))
+            if norm_code != search.strip():
+                extra_code = " OR syllabus_code LIKE %s"
+                extra_params.append(f"%{norm_code}%")
+        where_clauses.append(f"""
             (subject LIKE %s OR institution LIKE %s OR chapter LIKE %s
              OR nepali_transcription LIKE %s OR english_transcription LIKE %s
              OR notes LIKE %s OR paper LIKE %s OR source LIKE %s
-             OR syllabus_code LIKE %s OR level LIKE %s)
+             OR syllabus_code LIKE %s OR level LIKE %s{extra_code})
         """)
-        params.extend([like] * 10)
+        params.extend([like] * 10 + extra_params)
 
     if source_filter:
         if source_filter == '__untagged__':

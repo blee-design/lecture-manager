@@ -1743,7 +1743,15 @@ def search_lectures():
         print_colored("Cancelled.", COLORS.YELLOW)
         return
 
-    like = f"%{query}%"  # <--- define like here
+    like = f"%{query}%"
+    norm_like = None
+    if re.match(r'^\d{1,2}(?:\.\d{1,2})+(?:-\w+)?$', query):
+        norm_q = normalize_syllabus_id(query)
+        if norm_q and norm_q != query:
+            norm_like = f"%{norm_q}%"
+
+    extra_sql = " OR syllabus_id LIKE %s" if norm_like else ""
+    extra_params = (norm_like,) if norm_like else ()
 
     conn = get_connection()
     cursor = conn.cursor()
@@ -1761,10 +1769,10 @@ def search_lectures():
        OR mirror_video_id LIKE %s
        OR video_title LIKE %s
        OR notes LIKE %s
-       OR file_hash LIKE %s
+       OR file_hash LIKE %s{extra_sql}
     ORDER BY nepali_date DESC, time DESC
     """
-    params = (like, like, like, like, like, like, like, like, like, like, like, like)  # 12 placeholders
+    params = (like,) * 12 + extra_params
 
     try:
         cursor.execute(sql, params)
@@ -1810,8 +1818,16 @@ def search_all():
         return
 
     like = f"%{query}%"
+    norm_like = None
+    if re.match(r'^\d{1,2}(?:\.\d{1,2})+(?:-\w+)?$', query):
+        norm_q = normalize_syllabus_id(query)
+        if norm_q and norm_q != query:
+            norm_like = f"%{norm_q}%"
 
-    # Search YouTube (existing code, we'll copy the logic)
+    extra_sql = " OR syllabus_id LIKE %s" if norm_like else ""
+    extra_params = (norm_like,) if norm_like else ()
+
+    # Search YouTube
     conn = get_connection()
     cursor = conn.cursor()
     sql_yt = f"""
@@ -1828,9 +1844,9 @@ def search_all():
        OR mirror_video_id LIKE %s
        OR video_title LIKE %s
        OR notes LIKE %s
-       OR file_hash LIKE %s
+       OR file_hash LIKE %s{extra_sql}
     """
-    params = (like, like, like, like, like, like, like, like, like, like, like, like)
+    params = (like,) * 12 + extra_params
     cursor.execute(sql_yt, params)
     yt_rows = cursor.fetchall()
 
