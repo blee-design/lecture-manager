@@ -7,7 +7,7 @@ from .config import load_or_create_config, edit_config
 from .db import create_table, migrate_table, ensure_subjects_populated
 from .crud import (
     add_lecture, view_all, view_one, update_lecture, delete_lecture,
-    download_existing, show_embed_link, refresh_titles, search_all
+    download_existing, show_embed_link, refresh_titles, search_lectures
 )
 from .dashboard import show_dashboard
 from .export import export_csv, export_json, import_csv, import_json
@@ -2362,7 +2362,7 @@ def main():
             ("🔍 View a single lecture", view_one),
             ("✏️ Update a lecture", update_lecture),
             ("🗑️ Delete a lecture", delete_lecture),
-            ("🔎 Search lectures", search_all),
+            ("🔎 Search lectures", search_lectures),
             ("📤 Export / Import lectures (CSV, JSON)", export_import_submenu),
         ],
         '2': [

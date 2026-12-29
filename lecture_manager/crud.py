@@ -1738,25 +1738,24 @@ def search_lectures():
     print("\n" + "═" * 50)
     print_colored("  SEARCH LECTURES", COLORS.CYAN, bold=True)
     print("═" * 50)
-    query = input(color_text("Enter search term: ", COLORS.MAGENTA)).strip()
+    query = input(color_text("Enter search term (keyword, code like 5.2, date, ID): ", COLORS.MAGENTA)).strip()
     if not query:
         print_colored("Cancelled.", COLORS.YELLOW)
         return
 
     like = f"%{query}%"
-    norm_like = None
-    if re.match(r'^\d{1,2}(?:\.\d{1,2})+(?:-\w+)?$', query):
-        norm_q = normalize_syllabus_id(query)
-        if norm_q and norm_q != query:
-            norm_like = f"%{norm_q}%"
-
-    extra_sql = " OR syllabus_id LIKE %s" if norm_like else ""
-    extra_params = (norm_like,) if norm_like else ()
+    norm_code = normalize_syllabus_id(query)
+    extra_code_clause = ""
+    params = [like] * 12
+    if norm_code and norm_code != query and any(ch.isdigit() for ch in query):
+        extra_code_clause = "\n       OR syllabus_id LIKE %s"
+        params.append(f"%{norm_code}%")
 
     conn = get_connection()
-    cursor = conn.cursor()
+    cursor = conn.cursor(dictionary=True)
     sql = f"""
-    SELECT syllabus_id, chapter, subject, lecturer, nepali_date, time, video_id, mirror_video_id
+    SELECT id, syllabus_id, paper, subject, chapter, topic, lecturer,
+           nepali_date, time, video_id, mirror_video_id, video_title
     FROM {TABLE_NAME}
     WHERE syllabus_id LIKE %s
        OR subject LIKE %s
@@ -1769,133 +1768,48 @@ def search_lectures():
        OR mirror_video_id LIKE %s
        OR video_title LIKE %s
        OR notes LIKE %s
-       OR file_hash LIKE %s{extra_sql}
-    ORDER BY nepali_date DESC, time DESC
+       OR file_hash LIKE %s{extra_code_clause}
+    ORDER BY nepali_date DESC, time DESC, id DESC
     """
-    params = (like,) * 12 + extra_params
 
     try:
-        cursor.execute(sql, params)
+        cursor.execute(sql, tuple(params))
+        rows = cursor.fetchall()
     except Exception as e:
         print_colored(f"[!] Search failed: {e}", COLORS.RED)
+        return
+    finally:
         cursor.close()
         conn.close()
-        return
-
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
 
     if not rows:
-        print_colored("[i] No matches found.", COLORS.YELLOW)
+        print_colored("[i] No matching lectures found.", COLORS.YELLOW)
         return
 
-    print(f"\n--- SEARCH RESULTS ({len(rows)} found, newest first) ---")
-    for syllabus_id, chapter, subject, lecturer, nepali_date, time_str, video_id, mirror_id in rows:
-        syllabus = clean_field(syllabus_id)
-        chapter_display = get_display_title({'chapter': chapter, 'topic': topic, 'subject': subject})
-        subject = clean_field(subject)
-        lecturer = clean_field(lecturer)
-        nepali_date = clean_field(nepali_date)
-        time_str = clean_field(time_str)
+    print(f"\n--- LECTURE SEARCH RESULTS ({len(rows)} found, newest first) ---")
+    for idx, row in enumerate(rows, 1):
+        rec_id = row['id']
+        syllabus = clean_field(row.get('syllabus_id'))
+        subject = clean_field(row.get('subject'))
+        chapter_display = get_display_title({
+            'chapter': row.get('chapter'),
+            'topic': row.get('topic'),
+            'subject': row.get('subject'),
+        })
+        lecturer = clean_field(row.get('lecturer'))
+        nepali_date = clean_field(row.get('nepali_date'))
+        time_str = clean_field(row.get('time'))
+        video_id = row.get('video_id') or ''
+        mirror_id = row.get('mirror_video_id') or ''
+        title = clean_field(row.get('video_title'))
 
-        bracket = color_text(f"[{nepali_date}] ", COLORS.CYAN, bold=True) if nepali_date else ""
-        main = f"{syllabus} || {chapter_display} || {subject} || {lecturer} || {nepali_date} || {time_str}"
-        id_part = f"(original: {video_id}"
-        if mirror_id:
-            id_part += f" | mirror: {mirror_id}"
-        id_part += ")"
-        print(f"{bracket}{main} {id_part}")
-    print()
+        date_tag = color_text(f"[{nepali_date}] ", COLORS.CYAN, bold=True) if nepali_date else ""
+        id_tag = color_text(f"#{rec_id}", COLORS.GREEN, bold=True)
+        meta = " | ".join(p for p in (syllabus, chapter_display, subject, lecturer, time_str) if p)
+        vid_info = f"vid: {video_id}" + (f" | mirror: {mirror_id}" if mirror_id else "")
 
-def search_all():
-    print("\n" + "═" * 50)
-    print_colored("  SEARCH ALL MEDIA (YouTube + Facebook)", COLORS.CYAN, bold=True)
-    print("═" * 50)
-    query = input(color_text("Enter search term: ", COLORS.MAGENTA)).strip()
-    if not query:
-        print_colored("Cancelled.", COLORS.YELLOW)
-        return
-
-    like = f"%{query}%"
-    norm_like = None
-    if re.match(r'^\d{1,2}(?:\.\d{1,2})+(?:-\w+)?$', query):
-        norm_q = normalize_syllabus_id(query)
-        if norm_q and norm_q != query:
-            norm_like = f"%{norm_q}%"
-
-    extra_sql = " OR syllabus_id LIKE %s" if norm_like else ""
-    extra_params = (norm_like,) if norm_like else ()
-
-    # Search YouTube
-    conn = get_connection()
-    cursor = conn.cursor()
-    sql_yt = f"""
-    SELECT 'youtube' as source, syllabus_id, subject, chapter, lecturer, nepali_date, time, video_id, mirror_video_id, video_title
-    FROM {TABLE_NAME}
-    WHERE syllabus_id LIKE %s
-       OR subject LIKE %s
-       OR chapter LIKE %s
-       OR topic LIKE %s
-       OR lecturer LIKE %s
-       OR nepali_date LIKE %s
-       OR time LIKE %s
-       OR video_id LIKE %s
-       OR mirror_video_id LIKE %s
-       OR video_title LIKE %s
-       OR notes LIKE %s
-       OR file_hash LIKE %s{extra_sql}
-    """
-    params = (like,) * 12 + extra_params
-    cursor.execute(sql_yt, params)
-    yt_rows = cursor.fetchall()
-
-    # Search Facebook
-    sql_fb = f"""
-    SELECT 'facebook' as source, id as fb_id, type, title, uploader, facebook_id, url, file_hash, original_filename, notes, download_date
-    FROM facebook_entries
-    WHERE title LIKE %s
-       OR uploader LIKE %s
-       OR facebook_id LIKE %s
-       OR url LIKE %s
-       OR file_hash LIKE %s
-       OR notes LIKE %s
-    """
-    params_fb = (like, like, like, like, like, like)
-    cursor.execute(sql_fb, params_fb)
-    fb_rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
-
-    if not yt_rows and not fb_rows:
-        print_colored("[i] No matches found.", COLORS.YELLOW)
-        return
-
-    print(f"\n--- SEARCH RESULTS ({len(yt_rows)} YouTube, {len(fb_rows)} Facebook) ---")
-    for row in yt_rows:
-        syllabus = clean_field(row[1] or '')
-        chapter_display = clean_field(row[2]) if row[2] else get_display_title({'chapter': row[2], 'video_title': row[10], 'subject': row[3]})
-        subject = clean_field(row[3])
-        lecturer = clean_field(row[4])
-        nepali_date = clean_field(row[5])
-        time_str = clean_field(row[6])
-        bracket = color_text(f"[{nepali_date}] ", COLORS.CYAN, bold=True) if nepali_date else ""
-        main = f"{syllabus} || {chapter_display} || {subject} || {lecturer} || {nepali_date} || {time_str}"
-        id_part = f"(original: {row[7]}"
-        if row[8]:
-            id_part += f" | mirror: {row[8]}"
-        id_part += ")"
-        print(f"{bracket}{main} {id_part}")
-
-    for row in fb_rows:
-        # row: source, fb_id, type, title, uploader, facebook_id, url, file_hash, original_filename, notes, download_date
-        fb_id = row[1]
-        type_str = row[2]
-        title = row[3] or ''
-        uploader = row[4] or ''
-        fb_hash = row[7] or ''
-        bracket = color_text(f"[Facebook] ", COLORS.MAGENTA, bold=True)
-        main = f"{type_str}: {title} (by {uploader})"
-        id_part = f"(fb_id: {fb_id}, hash: {fb_hash})"
-        print(f"{bracket}{main} {id_part}")
+        print(f"{idx:>2}. {id_tag} {date_tag}{meta}")
+        if title:
+            print(f"    Title: {title}")
+        print(f"    ({vid_info})")
     print()
