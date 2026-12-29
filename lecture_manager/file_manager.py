@@ -458,7 +458,7 @@ def get_paper_breakdown(tally_data=None):
 
     return breakdown
 
-def show_paper_breakdown(tally_data=None):
+def show_paper_breakdown(tally_data=None, non_zero_only=False):
     """Display a formatted paper breakdown, grouped by syllabus."""
     from . import syllabus_config as SC
 
@@ -500,6 +500,23 @@ def show_paper_breakdown(tally_data=None):
         return (s.get('display_order', 0), s.get('display_name', ''))
 
     sorted_groups = sorted(grouped.items(), key=_syl_sort)
+
+    hidden_empty_papers = 0
+    if non_zero_only:
+        filtered_groups = []
+        for sid, g in sorted_groups:
+            active_papers = [
+                p for p in g['papers']
+                if any((p['records'], p['cloud'], p['files'],
+                        p['matched'], p['missing'], p['orphan']))
+            ]
+            hidden_empty_papers += len(g['papers']) - len(active_papers)
+            if active_papers:
+                filtered_groups.append((sid, {
+                    'syllabus': g['syllabus'],
+                    'papers': active_papers,
+                }))
+        sorted_groups = filtered_groups
 
     unknown = breakdown.get('unknown', {
         'records': 0, 'cloud_only': 0, 'files': 0, 'correctly_placed': 0,
@@ -623,6 +640,8 @@ def show_paper_breakdown(tally_data=None):
         )
     else:
         print_colored("[i] Check missing/orphan counts for details (run Tally).", COLORS.YELLOW)
+    if hidden_empty_papers > 0:
+        print_colored(f"[i] Hid {hidden_empty_papers} empty paper(s) with zero records/files.", COLORS.BLUE)
     print()
 
 def collect_facebook_tally_data():

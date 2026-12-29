@@ -156,6 +156,69 @@ def get_subject_counts(limit=5):
     return rows
 
 
+def get_subject_breakdown():
+    """Return non-zero lecture counts grouped by (paper, subject)."""
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute(f"""
+        SELECT
+            COALESCE(NULLIF(TRIM(paper), ''), '(Unassigned Paper)') AS paper,
+            COALESCE(NULLIF(TRIM(subject), ''), '(Unassigned Subject)') AS subject,
+            COUNT(*) AS records,
+            COUNT(DISTINCT NULLIF(TRIM(chapter), '')) AS chapters
+        FROM {TABLE_NAME}
+        GROUP BY paper, subject
+        HAVING COUNT(*) > 0
+        ORDER BY paper ASC, records DESC, subject ASC
+    """)
+    rows = cursor.fetchall()
+    cursor.close()
+    conn.close()
+    return rows
+
+
+def show_subject_breakdown():
+    """Print a non-zero subject breakdown grouped by paper."""
+    rows = get_subject_breakdown()
+    if not rows:
+        return
+
+    papers = _papers()
+    grouped = {}
+    for r in rows:
+        pkey = r['paper']
+        pinfo = papers.get(pkey, {})
+        pname = pinfo.get('display_name') or pinfo.get('name') or pkey
+        grouped.setdefault(pname, []).append(r)
+
+    print(_box_header("🧩  SUBJECT BREAKDOWN (Non-Zero Only)"))
+    print(_box_blank())
+    print(_box_line(f"{'Subject':<46} {'Records':>8} {'Ch.':>5}"))
+    print(_box_line("─" * (BOX_WIDTH - 4)))
+
+    grand_total = 0
+    for pname, items in grouped.items():
+        p_total = sum(int(i['records']) for i in items)
+        grand_total += p_total
+        p_label = pname if len(pname) <= 50 else pname[:47] + "..."
+        print(_box_line(color_text(f"{p_label:<52}{p_total:>8}", COLORS.CYAN)))
+        for item in items:
+            sub = item['subject']
+            sub_label = ("  " + sub)
+            if len(sub_label) > 46:
+                sub_label = sub_label[:43] + "..."
+            rec = int(item['records'])
+            ch = int(item['chapters'])
+            print(_box_line(f"{sub_label:<46} {rec:>8} {ch:>5}"))
+        print(_box_blank())
+
+    print(_box_line("─" * (BOX_WIDTH - 4)))
+    print(_box_line(color_text(f"{'TOTAL':<46} {grand_total:>8}", COLORS.GREEN)))
+    print(_box_blank())
+    print(_box_footer())
+    print()
+
+
 def _bar(pct, width=24, fill='█', empty='░'):
     """Render a proportional bar, pct in 0..100."""
     filled = int(round((pct / 100.0) * width))
@@ -569,11 +632,12 @@ def show_dashboard():
         print(_box_footer())
         print()
 
-    # ---------- Storage per paper ----------
-    if paper_sizes:
+    # ---------- Storage per paper (non-zero only) ----------
+    nonzero_paper_sizes = {k: v for k, v in paper_sizes.items() if v and v != "0B"}
+    if nonzero_paper_sizes:
         print(_box_header("📁  STORAGE PER PAPER"))
         print(_box_blank())
-        for folder, size in paper_sizes.items():
+        for folder, size in nonzero_paper_sizes.items():
             name = folder if len(folder) <= 52 else folder[:49] + "..."
             content = f"{name:<54}{color_text(size, COLORS.BLUE)}"
             print(_box_line(content))
@@ -671,8 +735,11 @@ def show_dashboard():
         print(_box_footer())
         print()
 
-    # ---------- Paper breakdown (existing, shared tally) ----------
-    show_paper_breakdown(tally_data=tally)
+    # ---------- Subject breakdown (non-zero only) ----------
+    show_subject_breakdown()
+
+    # ---------- Paper breakdown (non-zero only) ----------
+    show_paper_breakdown(tally_data=tally, non_zero_only=True)
 
     # ---------- Footer ----------
     print()
