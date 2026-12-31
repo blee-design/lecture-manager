@@ -1399,6 +1399,39 @@ def main():
         from .syllabus_config import get_syllabi
         from .db import get_connection
 
+        def _prompt_day_or_date(default_label=None, allow_keep=False):
+            from datetime import date as _date, timedelta as _td
+            today = _date.today()
+            tomorrow = today + _td(days=1)
+            options = [
+                ("today",    f"Today ({today})"),
+                ("tomorrow", f"Tomorrow ({tomorrow})"),
+                ("daily",    "Daily (every day)"),
+                ("0",        "Sunday"),
+                ("1",        "Monday"),
+                ("2",        "Tuesday"),
+                ("3",        "Wednesday"),
+                ("4",        "Thursday"),
+                ("5",        "Friday"),
+                ("6",        "Saturday"),
+            ]
+            print("\nDay/Date:")
+            for i, (_, label) in enumerate(options, 1):
+                print(f"  {i:>2}. {label}")
+            hint = f"[{default_label}]" if default_label else f"[today ({today})]"
+            extra = " (blank=keep, or YYYY-MM-DD)" if allow_keep else " (blank=today, or YYYY-MM-DD)"
+            while True:
+                raw = input(f"Pick # {hint}{extra}: ").strip()
+                if not raw:
+                    return None if allow_keep else "today"
+                if raw.isdigit():
+                    idx = int(raw)
+                    if 1 <= idx <= len(options):
+                        return options[idx - 1][0]
+                    print_colored(f"  [!] Enter 1–{len(options)} or YYYY-MM-DD.", COLORS.YELLOW)
+                    continue
+                return raw
+
         while True:
             enabled = sp.is_timetable_enabled()
             plan = sp.get_active_plan()
@@ -1829,10 +1862,7 @@ def main():
                     _print_timetable_summary(slots, "Weekly Total")
 
             elif ch == '3':
-                from datetime import date as _date
-                today_d = sp.today_dow()
-                print("\nDay/Date (0=Sun..6=Sat, 'daily', 'today', 'tomorrow', or YYYY-MM-DD):")
-                day_raw = input(f"Day/Date [today ({_date.today()})]: ").strip() or "today"
+                day_raw = _prompt_day_or_date()
                 try:
                     dow, sdate = sp.parse_day_or_date(day_raw)
                 except ValueError as e:
@@ -2018,7 +2048,7 @@ def main():
                     print("\nLeave blank to keep current value:")
 
                     fields = {}
-                    d_in = input(f"Day/Date (0=Sun..6=Sat, 'daily', 'today', 'tomorrow', YYYY-MM-DD) [{cur_slot['day_label']}]: ").strip()
+                    d_in = _prompt_day_or_date(default_label=cur_slot['day_label'], allow_keep=True)
                     if d_in:
                         try:
                             new_dow, new_sdate = sp.parse_day_or_date(d_in)
