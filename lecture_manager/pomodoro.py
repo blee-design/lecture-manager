@@ -2813,6 +2813,13 @@ class PomodoroApp:
         self.pauses = []
         self.pause_start_time = None
 
+        # ----- Auto-sync active timetable slot before starting work -----
+        if self.current_phase == "work":
+            try:
+                self.sync_timetable_slot(auto=False)
+            except Exception as e:
+                print(f"[timetable] start sync failed: {e}")
+
         # ----- Set duration for the phase -----
         if self.current_phase == "work":
             minutes = self.config["work_min"]
@@ -3029,6 +3036,10 @@ class PomodoroApp:
                 self.current_phase = "work"
                 self.remaining_seconds = self.config["work_min"] * 60
                 self.phase_label.config(text="Work")
+                try:
+                    self.sync_timetable_slot(auto=True)
+                except Exception as e:
+                    print(f"[timetable] break-end sync failed: {e}")
 
             self.update_display()
             self.save_state()
@@ -3724,8 +3735,8 @@ class PomodoroApp:
         if hasattr(self, "root") and self.root.winfo_exists():
             try:
                 self.sync_timetable_slot(auto=True)
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"[timetable] auto-refresh failed: {e}")
             self._timetable_after_id = self.root.after(30_000, self._schedule_timetable_sync)
 
     def sync_timetable_slot(self, auto=True):
@@ -3751,7 +3762,7 @@ class PomodoroApp:
                     )
                 else:
                     self.timetable_status_lbl.config(text=f"📅 Timetable ({info['plan']}): No more slots today")
-            if auto or not (nxt and info["within_preview"]):
+            if not (nxt and info["within_preview"]):
                 if not auto:
                     self._last_timetable_sig = None
                 return
@@ -3765,7 +3776,7 @@ class PomodoroApp:
                     text=f"📅 {slot['start_str']}–{slot['end_str']}: {lbl}{code_part} (~{slot['est_pomodoros']}p)"
                 )
 
-        if auto and (self.timer_running or self.paused):
+        if auto and self.timer_running:
             return
 
         sig = (slot["id"], str(slot.get("updated_at") or ""))
@@ -3773,6 +3784,7 @@ class PomodoroApp:
             return
 
         self._last_timetable_sig = sig
+        print(f"[timetable] {'auto' if auto else 'manual'}-loaded slot #{slot['id']} ({slot['start_str']}–{slot['end_str']})")
         self._apply_timetable_slot(slot)
 
     def _apply_timetable_slot(self, slot):
