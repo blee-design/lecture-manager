@@ -1,7 +1,6 @@
 import os
 import pickle
 import sys
-import re
 import time
 from datetime import datetime
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -10,7 +9,6 @@ from googleapiclient.http import MediaFileUpload
 from googleapiclient.errors import HttpError
 from .db import get_connection, TABLE_NAME
 from .utils import print_colored, COLORS, get_file_path_for_record, color_text
-from .constants import DISPLAY_SEPARATOR
 
 try:
     from tqdm import tqdm
@@ -25,28 +23,6 @@ SCOPES = [
  ]
 TOKEN_PICKLE = "youtube_token.pickle"
 CLIENT_SECRETS = "client_secrets.json"
-
-def normalize_syllabus_for_matching(syllabus):
-    """
-    Remove leading zeros from each dot-separated part.
-    Example: '09.02.12-2' -> '9.2.12-2'
-    Also handles cases without suffix.
-    """
-    if not syllabus:
-        return syllabus
-    parts = syllabus.split('.')
-    normalized_parts = []
-    suffix = ''
-    for part in parts:
-        if '-' in part:
-            main, dash = part.split('-', 1)
-            main_stripped = main.lstrip('0') or '0'
-            normalized_parts.append(main_stripped)
-            suffix = '-' + dash
-        else:
-            main_stripped = part.lstrip('0') or '0'
-            normalized_parts.append(main_stripped)
-    return '.'.join(normalized_parts) + suffix
 
 # ---------- Database helpers for OAuth credentials ----------
 def _get_oauth_from_db():
@@ -261,13 +237,6 @@ def refresh_youtube_token():
         print_colored(f"[!] Token test failed: {e}", COLORS.RED)
 
     print_colored("[i] Token refresh complete. You can now run batch updates or uploads.", COLORS.BLUE)
-
-def extract_syllabus_from_title(title):
-    pattern = r'\b(\d{1,2}\.\d{1,2}\.\d{1,2}(?:-\d+)?)\b'
-    match = re.search(pattern, title)
-    if match:
-        return match.group(1)
-    return None
 
 def display_comparison(db_record, youtube_video):
     print("\n" + "═" * 70)

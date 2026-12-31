@@ -22,7 +22,7 @@ from .web import run_web_server
 from .utils import print_colored, color_text, COLORS
 from .youtube import refresh_cookies
 from .facebook_manager import facebook_menu
-from .upload import scan_and_match_youtube_videos, batch_upload_missing_mirrors
+from .upload import batch_upload_missing_mirrors
 from .question_bank import unified_question_menu
 from .instapaper import instapaper_menu
 from .question_converter import create_tables, import_from_file, get_questions, delete_question, export_to_file, run_conversion
@@ -2398,7 +2398,6 @@ def main():
             ("📘 Facebook", facebook_menu),
         ],
         '7': [
-            ("📡 Scan YouTube channel and match mirrors", scan_and_match_youtube_videos),
             ("☁️ Upload video to YouTube (unlisted)", upload_single_video),
             ("🔐 Sync YouTube OAuth token to database", sync_oauth_token),
             ("🔄 Refresh YouTube OAuth token (full scopes)", refresh_youtube_token_wrapper),
