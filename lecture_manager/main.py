@@ -1460,7 +1460,14 @@ def main():
                 code_part = f" [{s['syllabus_code']}]" if s.get("syllabus_code") else ""
                 chap_part = f" ({s['chapter_display']})" if s.get("chapter_display") else ""
                 task_part = f" | Task: {s['task_display']}" if s.get("task_display") else ""
-                return f"{meta}{code_part}{chap_part}{task_part}"
+                brk_part = ""
+                if s.get("long_break_min"):
+                    nxt = sp.fmt_time(sp.compute_end_time(s["end_time"], int(s["long_break_min"])))
+                    brk_part = f" | +{int(s['long_break_min'])}m LB → {nxt}"
+                elif s.get("short_break_min"):
+                    nxt = sp.fmt_time(sp.compute_end_time(s["end_time"], int(s["short_break_min"])))
+                    brk_part = f" | +{int(s['short_break_min'])}m SB → {nxt}"
+                return f"{meta}{code_part}{chap_part}{task_part}{brk_part}"
 
             def _pick_paper_for_syllabus(skey):
                 conn = get_connection()
@@ -1871,7 +1878,9 @@ def main():
 
                 default_start = sp.fmt_time(sp.get_next_start_time(plan, dow, sdate))
                 start_in = input(f"Start time HH:MM [{default_start}]: ").strip() or default_start
-                default_dur = str(sp.get_default_work_min())
+                stype = _pick_session_type()
+                brk_info = sp.get_next_break_info(plan, dow, sdate)
+                default_dur = str(brk_info["work_min"])
                 dur_in = input(f"Duration in minutes [{default_dur}]: ").strip() or default_dur
                 try:
                     dur_min = int(dur_in)
@@ -1880,7 +1889,23 @@ def main():
                     print_colored(f"[!] {e}", COLORS.RED)
                     continue
 
-                stype = _pick_session_type()
+                brk_label = "Long break" if brk_info["break_kind"] == "long" else "Short break"
+                print_colored(
+                    f"  [Cycle {brk_info['cycle_pos']}/{brk_info['cycles_before_long']} → {brk_label}]",
+                    COLORS.CYAN,
+                )
+                brk_in = input(
+                    f"{brk_label} minutes [{brk_info['default_min']}] (0=none): "
+                ).strip()
+                try:
+                    brk_val = int(brk_in) if brk_in else int(brk_info["default_min"])
+                    if brk_val < 0:
+                        raise ValueError("Break minutes cannot be negative.")
+                except ValueError as e:
+                    print_colored(f"[!] {e}", COLORS.RED)
+                    continue
+                short_brk_val = brk_val if (brk_info["break_kind"] == "short" and brk_val > 0) else None
+                long_brk_val = brk_val if (brk_info["break_kind"] == "long" and brk_val > 0) else None
 
                 syllabi = get_syllabi(active_only=True)
                 syllabus_key = None
@@ -1969,14 +1994,23 @@ def main():
                         chapter_name=resolved.get("chapter_name"),
                         task_id=task_id,
                         task_title=task_title,
+                        short_break_min=short_brk_val,
+                        long_break_min=long_brk_val,
                     )
-                    end_s = sp.fmt_time(sp.compute_end_time(start_in, dur_min))
+                    end_t = sp.compute_end_time(start_in, dur_min)
+                    end_s = sp.fmt_time(end_t)
                     print_colored(f"\n[✓] Added slot #{new_id}: {start_in}–{end_s} ({dur_min}m)", COLORS.GREEN, bold=True)
                     added_slot = next((s for s in sp.list_slots(plan_name=plan, include_inactive=True) if s["id"] == new_id), None)
                     if added_slot:
                         print(f"    Plan     : {added_slot.get('plan_name') or plan}")
                         print(f"    Day      : {added_slot.get('day_label')}")
                         print(f"    Type     : {added_slot.get('session_type')} (~{added_slot.get('est_pomodoros')}p)")
+                        if added_slot.get("long_break_min"):
+                            nxt_s = sp.fmt_time(sp.compute_end_time(end_t, int(added_slot["long_break_min"])))
+                            print(f"    Break    : {int(added_slot['long_break_min'])}m long break (next slot starts {nxt_s})")
+                        elif added_slot.get("short_break_min"):
+                            nxt_s = sp.fmt_time(sp.compute_end_time(end_t, int(added_slot["short_break_min"])))
+                            print(f"    Break    : {int(added_slot['short_break_min'])}m short break (next slot starts {nxt_s})")
                         if added_slot.get('syllabus_display'):
                             print(f"    Syllabus : {added_slot['syllabus_display']}")
                         if added_slot.get('paper_display'):
@@ -2045,6 +2079,12 @@ def main():
                     print(f"  Code     : {cur_slot.get('syllabus_code') or '(none)'}")
                     print(f"  Chapter  : {cur_slot.get('chapter_display') or '(none)'}")
                     print(f"  Task     : {cur_slot.get('task_display') or '(none)'}")
+                    if cur_slot.get("long_break_min"):
+                        print(f"  Break    : {int(cur_slot['long_break_min'])}m long break")
+                    elif cur_slot.get("short_break_min"):
+                        print(f"  Break    : {int(cur_slot['short_break_min'])}m short break")
+                    else:
+                        print("  Break    : (none)")
                     print("\nLeave blank to keep current value:")
 
                     fields = {}
@@ -2066,6 +2106,19 @@ def main():
                     picked_type = _pick_session_type(current_type=cur_slot['session_type'], allow_keep=True)
                     if picked_type != cur_slot['session_type']:
                         fields["session_type"] = picked_type
+
+                    is_long_cur = bool(cur_slot.get("long_break_min"))
+                    cur_brk_val = cur_slot.get("long_break_min") if is_long_cur else cur_slot.get("short_break_min")
+                    brk_lbl = "Long break" if is_long_cur else "Short break"
+                    brk_in = input(f"{brk_lbl} min [{cur_brk_val or 0}] (0=none, blank=keep): ").strip()
+                    if brk_in.isdigit():
+                        bv = int(brk_in)
+                        if is_long_cur:
+                            fields["long_break_min"] = bv if bv > 0 else None
+                            fields["short_break_min"] = None
+                        else:
+                            fields["short_break_min"] = bv if bv > 0 else None
+                            fields["long_break_min"] = None
 
                     syllabi = get_syllabi(active_only=True)
                     target_skey = cur_slot.get("syllabus_key")
@@ -2252,6 +2305,8 @@ def main():
                                     ("Duration", "duration_min"),
                                     ("End", "end_str"),
                                     ("Type", "session_type"),
+                                    ("ShortBrk", "short_break_min"),
+                                    ("LongBrk", "long_break_min"),
                                     ("Syllabus", "syllabus_display"),
                                     ("Paper", "paper_display"),
                                     ("Subject", "subject_display"),
@@ -2260,13 +2315,14 @@ def main():
                                     ("Title", "title"),
                                     ("Task", "task_display"),
                                 ]
+                                min_keys = {"duration_min", "short_break_min", "long_break_min"}
                                 changes = []
                                 for label, key in diff_fields:
                                     old_val = cur_slot.get(key)
                                     new_val = new_slot.get(key)
                                     if old_val != new_val:
-                                        old_s = f"{old_val}m" if key == "duration_min" and old_val is not None else (old_val or "(none)")
-                                        new_s = f"{new_val}m" if key == "duration_min" and new_val is not None else (new_val or "(none)")
+                                        old_s = f"{old_val}m" if key in min_keys and old_val is not None else (old_val or "(none)")
+                                        new_s = f"{new_val}m" if key in min_keys and new_val is not None else (new_val or "(none)")
                                         changes.append(f"  {label:<9}: {old_s} → {new_s}")
                                 if changes:
                                     print_colored(f"[✓] Updated slot #{sid}:", COLORS.GREEN)

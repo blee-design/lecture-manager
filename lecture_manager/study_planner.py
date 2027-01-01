@@ -149,34 +149,82 @@ def list_plans():
 
 
 def get_next_start_time(plan_name="Default", day_of_week=None, specific_date=None):
-    """Return the end_time of the last slot on that day for auto-chaining, or 06:00."""
+    """Return end_time + trailing break of the last active slot on that day, or 06:00."""
     conn = get_connection()
     cur = conn.cursor()
     if specific_date is not None:
         cur.execute(
-            "SELECT end_time FROM study_timetable "
-            "WHERE plan_name=%s AND specific_date=%s "
+            "SELECT end_time, short_break_min, long_break_min FROM study_timetable "
+            "WHERE plan_name=%s AND specific_date=%s AND is_active=1 "
             "ORDER BY end_time DESC LIMIT 1",
             (plan_name, specific_date),
         )
     elif day_of_week is None:
         cur.execute(
-            "SELECT end_time FROM study_timetable "
-            "WHERE plan_name=%s AND day_of_week IS NULL AND specific_date IS NULL "
+            "SELECT end_time, short_break_min, long_break_min FROM study_timetable "
+            "WHERE plan_name=%s AND day_of_week IS NULL AND specific_date IS NULL AND is_active=1 "
             "ORDER BY end_time DESC LIMIT 1",
             (plan_name,),
         )
     else:
         cur.execute(
-            "SELECT end_time FROM study_timetable "
-            "WHERE plan_name=%s AND day_of_week=%s AND specific_date IS NULL "
+            "SELECT end_time, short_break_min, long_break_min FROM study_timetable "
+            "WHERE plan_name=%s AND day_of_week=%s AND specific_date IS NULL AND is_active=1 "
             "ORDER BY end_time DESC LIMIT 1",
             (plan_name, day_of_week),
         )
     row = cur.fetchone()
     cur.close()
     conn.close()
-    return parse_time_val(row[0]) if row else time(6, 0)
+    if not row:
+        return time(6, 0)
+    end_t = parse_time_val(row[0])
+    brk_min = int(row[1] or row[2] or 0)
+    if brk_min > 0:
+        return compute_end_time(end_t, brk_min)
+    return end_t
+
+
+def get_next_break_info(plan_name="Default", day_of_week=None, specific_date=None):
+    """Return cycle position and whether the next slot gets a short or long break."""
+    p_defs = get_pomodoro_defaults()
+    cycles = max(1, int(p_defs.get("cycles_before_long") or 4))
+
+    conn = get_connection()
+    cur = conn.cursor()
+    if specific_date is not None:
+        cur.execute(
+            "SELECT COUNT(*) FROM study_timetable "
+            "WHERE plan_name=%s AND specific_date=%s AND is_active=1",
+            (plan_name, specific_date),
+        )
+    elif day_of_week is None:
+        cur.execute(
+            "SELECT COUNT(*) FROM study_timetable "
+            "WHERE plan_name=%s AND day_of_week IS NULL AND specific_date IS NULL AND is_active=1",
+            (plan_name,),
+        )
+    else:
+        cur.execute(
+            "SELECT COUNT(*) FROM study_timetable "
+            "WHERE plan_name=%s AND day_of_week=%s AND specific_date IS NULL AND is_active=1",
+            (plan_name, day_of_week),
+        )
+    existing_cnt = int((cur.fetchone() or [0])[0] or 0)
+    cur.close()
+    conn.close()
+
+    slot_num = existing_cnt + 1
+    is_long = (slot_num % cycles == 0)
+    cycle_pos = cycles if is_long else (slot_num % cycles)
+    return {
+        "slot_num": slot_num,
+        "cycle_pos": cycle_pos,
+        "cycles_before_long": cycles,
+        "break_kind": "long" if is_long else "short",
+        "default_min": p_defs["long_break_min"] if is_long else p_defs["short_break_min"],
+        "work_min": p_defs["work_min"],
+    }
 
 
 def check_overlap(plan_name, day_of_week, specific_date, start_t, duration_min, exclude_id=None):
@@ -213,21 +261,39 @@ def check_overlap(plan_name, day_of_week, specific_date, start_t, duration_min, 
     return hit
 
 
-def get_default_work_min():
-    """Return configured Pomodoro work_min from pomodoro_settings, falling back to app_config."""
+def get_pomodoro_defaults():
+    """Return work/break durations from pomodoro_settings, falling back to app_config defaults."""
+    fallback = {
+        "work_min": int(get_setting("pomodoro_default_work_min", 25) or 25),
+        "short_break_min": 5,
+        "long_break_min": 15,
+        "cycles_before_long": 4,
+    }
     try:
         conn = get_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT work_min FROM pomodoro_settings WHERE id = 1")
+        cur = conn.cursor(dictionary=True)
+        cur.execute(
+            "SELECT work_min, short_break_min, long_break_min, cycles_before_long "
+            "FROM pomodoro_settings WHERE id = 1"
+        )
         row = cur.fetchone()
         cur.close()
         conn.close()
-        if row and row[0] and int(row[0]) > 0:
-            return int(row[0])
+        if row:
+            return {
+                "work_min": int(row["work_min"]) if row.get("work_min") else fallback["work_min"],
+                "short_break_min": int(row["short_break_min"]) if row.get("short_break_min") else 5,
+                "long_break_min": int(row["long_break_min"]) if row.get("long_break_min") else 15,
+                "cycles_before_long": int(row["cycles_before_long"]) if row.get("cycles_before_long") else 4,
+            }
     except Exception:
         pass
-    val = get_setting("pomodoro_default_work_min", 25)
-    return int(val) if val and int(val) > 0 else 25
+    return fallback
+
+
+def get_default_work_min():
+    """Return configured Pomodoro work_min from pomodoro_settings, falling back to app_config."""
+    return get_pomodoro_defaults()["work_min"]
 
 
 def _enrich_slot(row, work_min=None):
