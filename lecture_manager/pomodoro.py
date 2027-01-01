@@ -820,20 +820,12 @@ class PomodoroApp:
         ctrl = tk.Frame(tc, bg=PALETTE['card'])
         ctrl.grid(row=2, column=0, pady=(0, 8))
         self.start_btn = ctk.CTkButton(
-            ctrl, text="▶  Start", width=96, height=34, corner_radius=18,
+            ctrl, text="▶  Start", width=118, height=34, corner_radius=18,
             fg_color=PALETTE['accent'], hover_color=PALETTE['accent_hover'],
             font=('Helvetica Neue', 12, 'bold'),
-            command=self.start_timer,
+            command=self.toggle_timer,
         )
         self.start_btn.pack(side='left', padx=4)
-        self.pause_btn = ctk.CTkButton(
-            ctrl, text="⏸  Pause", width=96, height=34, corner_radius=18,
-            fg_color=PALETTE['card_hover'], hover_color=PALETTE['border'],
-            border_width=1, border_color=PALETTE['border'],
-            font=('Helvetica Neue', 12, 'bold'),
-            command=self.pause_timer, state='disabled',
-        )
-        self.pause_btn.pack(side='left', padx=4)
         self.reset_btn = ctk.CTkButton(
             ctrl, text="⟳  Reset", width=90, height=34, corner_radius=18,
             fg_color='transparent', hover_color=PALETTE['card_hover'],
@@ -2798,15 +2790,42 @@ class PomodoroApp:
 
         ttk.Button(summary_win, text="Close", command=summary_win.destroy).pack(pady=5)
 
+    def _sync_toggle_btn(self):
+        if not hasattr(self, "start_btn"):
+            return
+        if self.timer_running and not self.paused:
+            self.start_btn.configure(
+                text="⏸  Pause",
+                fg_color=PALETTE['warning'],
+                hover_color='#d97706',
+                state=tk.NORMAL,
+            )
+        elif self.paused:
+            self.start_btn.configure(
+                text="▶  Resume",
+                fg_color=PALETTE['success'],
+                hover_color='#059669',
+                state=tk.NORMAL,
+            )
+        else:
+            self.start_btn.configure(
+                text="▶  Start",
+                fg_color=PALETTE['accent'],
+                hover_color=PALETTE['accent_hover'],
+                state=tk.NORMAL,
+            )
+
+    def toggle_timer(self):
+        """Smart Start / Pause / Resume toggle for the single timer button."""
+        if self.timer_running or self.paused:
+            self.pause_timer()
+        else:
+            self.start_timer()
+
     def start_timer(self):
         # ----- If resuming from pause -----
         if self.paused:
-            self.paused = False
-            self.pause_btn.configure(text="⏸  Pause")
-            self.start_btn.configure(state=tk.DISABLED)
-            self.timer_running = True
-            self.update_timer()
-            self.save_state()
+            self.pause_timer()
             return
 
         # reset pause tracking for a fresh session
@@ -2831,8 +2850,7 @@ class PomodoroApp:
         self.remaining_seconds = minutes * 60
         self.timer_running = True
         self.paused = False
-        self.start_btn.configure(state=tk.DISABLED)
-        self.pause_btn.configure(state=tk.NORMAL, text="⏸  Pause")
+        self._sync_toggle_btn()
         self.update_display()
         self.update_timer()
         self.save_state()
@@ -2854,9 +2872,8 @@ class PomodoroApp:
         if self.timer_running and not self.paused:
             # Pausing
             self.paused = True
-            self.pause_btn.configure(text="▶  Resume")
-            self.start_btn.configure(state=tk.NORMAL)
             self.pause_start_time = datetime.now()   # record pause start
+            self._sync_toggle_btn()
             self.save_state()
         elif self.paused:
             # Resuming: record pause end and duration
@@ -2866,9 +2883,8 @@ class PomodoroApp:
                 self.pauses.append((self.pause_start_time, pause_end, duration))
                 self.pause_start_time = None
             self.paused = False
-            self.pause_btn.configure(text="⏸  Pause")
-            self.start_btn.configure(state=tk.DISABLED)
             self.timer_running = True
+            self._sync_toggle_btn()
             self.save_state()
             self.update_timer()
 
@@ -2882,8 +2898,7 @@ class PomodoroApp:
 
         self.timer_running = False
         self.paused = False
-        self.start_btn.configure(state=tk.NORMAL)
-        self.pause_btn.configure(state=tk.DISABLED, text="⏸  Pause")
+        self._sync_toggle_btn()
         self.current_phase = "work"
         self.remaining_seconds = self.config["work_min"] * 60
         self.phase_label.config(text="Work")
@@ -2970,8 +2985,8 @@ class PomodoroApp:
 
     def timer_complete(self):
         self.timer_running = False
-        self.start_btn.configure(state=tk.NORMAL)
-        self.pause_btn.configure(state=tk.DISABLED, text="Pause")
+        self.paused = False
+        self._sync_toggle_btn()
 
         # Beep (ignore errors)
         try:
@@ -3704,8 +3719,7 @@ class PomodoroApp:
             # Set timer as paused (ready to resume when user clicks Start)
             self.paused = True
             self.timer_running = False
-            self.start_btn.configure(state=tk.NORMAL)
-            self.pause_btn.configure(state=tk.NORMAL, text="▶  Resume")
+            self._sync_toggle_btn()
 
             self.sync_timetable_slot(auto=True)
             messagebox.showinfo("Restored", "Session restored. Click Start to resume.")
