@@ -3919,7 +3919,14 @@ class PomodoroApp:
                 meta = " · ".join(parts) or "(no subject)"
                 code_part = f" [{s['syllabus_code']}]" if s.get("syllabus_code") else ""
                 task_part = f" | 🎯 {s['task_display']}" if s.get("task_display") else ""
-                line = f"[{flag}] {s['day_label']:<9} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m ~{s['est_pomodoros']}p) | {s['session_type']:<9} | {meta}{code_part}{task_part}"
+                brk_part = ""
+                if s.get("long_break_min"):
+                    nxt_b = sp.fmt_time(sp.compute_end_time(s["end_time"], int(s["long_break_min"])))
+                    brk_part = f" | +{int(s['long_break_min'])}m LB → {nxt_b}"
+                elif s.get("short_break_min"):
+                    nxt_b = sp.fmt_time(sp.compute_end_time(s["end_time"], int(s["short_break_min"])))
+                    brk_part = f" | +{int(s['short_break_min'])}m SB → {nxt_b}"
+                line = f"[{flag}] {s['day_label']:<9} {s['start_str']}–{s['end_str']} ({s['duration_min']:>3}m ~{s['est_pomodoros']}p) | {s['session_type']:<9} | {meta}{code_part}{task_part}{brk_part}"
                 listbox.insert(tk.END, line)
                 slot_ids.append(s["id"])
                 slots_by_id[s["id"]] = s
@@ -3954,6 +3961,9 @@ class PomodoroApp:
                 tid = self.get_current_task_id()
                 t_obj = next((t for t in self.tasks if t["id"] == tid), None) if tid else None
                 t_title = t_obj["task_text"] if t_obj else None
+                brk_info = sp.get_next_break_info(plan_var.get(), dow, sdate)
+                short_brk = brk_info["default_min"] if brk_info["break_kind"] == "short" else None
+                long_brk = brk_info["default_min"] if brk_info["break_kind"] == "long" else None
                 sp.add_slot(
                     duration_min=dur,
                     start_time=st,
@@ -3965,6 +3975,8 @@ class PomodoroApp:
                     subject_name=sub_name,
                     task_id=tid,
                     task_title=t_title,
+                    short_break_min=short_brk,
+                    long_break_min=long_brk,
                 )
                 _refresh()
                 _prefill_chain()
@@ -3985,7 +3997,7 @@ class PomodoroApp:
 
             ewin = ctk.CTkToplevel(win)
             ewin.title(f"✏️ Edit Slot #{sid}")
-            ewin.geometry("540x520")
+            ewin.geometry("540x565")
             ewin.configure(fg_color=PALETTE['bg'])
             ewin.transient(win)
 
@@ -4070,6 +4082,15 @@ class PomodoroApp:
             e_task = tk.StringVar(value="(None)")
             task_cb = ctk.CTkComboBox(card, values=["(None)"], variable=e_task, fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
             task_cb.grid(row=9, column=1, sticky='ew', padx=(0, 14), pady=6)
+
+            is_long_cur = bool(s.get("long_break_min"))
+            brk_lbl = "Long break (min)" if is_long_cur else "Short break (min)"
+            cur_brk_val = s.get("long_break_min") if is_long_cur else s.get("short_break_min")
+            _elbl(10, brk_lbl)
+            e_brk = ctk.CTkEntry(card, placeholder_text="0 = none", fg_color=PALETTE['card_hover'], border_color=PALETTE['border'], text_color=PALETTE['text'])
+            if cur_brk_val:
+                e_brk.insert(0, str(int(cur_brk_val)))
+            e_brk.grid(row=10, column=1, sticky='ew', padx=(0, 14), pady=6)
 
             def _sync_edit_tasks(keep_task_id=None, keep_task_disp=None):
                 task_map.clear()
@@ -4189,6 +4210,10 @@ class PomodoroApp:
                     else:
                         tk_id_val, tk_title_val = None, None
 
+                    brk_raw = e_brk.get().strip()
+                    brk_val = int(brk_raw) if brk_raw else 0
+                    if brk_val < 0:
+                        raise ValueError("Break minutes cannot be negative.")
                     upd = {
                         "day_of_week": dow_val,
                         "specific_date": sdate_val,
@@ -4204,6 +4229,8 @@ class PomodoroApp:
                         "title": e_title.get().strip() or None,
                         "task_id": tk_id_val,
                         "task_title": tk_title_val,
+                        "short_break_min": None if is_long_cur else (brk_val or None),
+                        "long_break_min": (brk_val or None) if is_long_cur else None,
                     }
                     if not resolved_extra["code_resolved"] and code_val != s.get("syllabus_code"):
                         upd["chapter_id"] = None
@@ -4221,7 +4248,7 @@ class PomodoroApp:
                     messagebox.showerror("Edit Slot", str(err), parent=ewin)
 
             btn_row = tk.Frame(card, bg=PALETTE['card'])
-            btn_row.grid(row=10, column=0, columnspan=2, sticky='ew', padx=14, pady=(12, 14))
+            btn_row.grid(row=11, column=0, columnspan=2, sticky='ew', padx=14, pady=(12, 14))
             ctk.CTkButton(btn_row, text="Cancel", width=90, height=32, corner_radius=8, fg_color='transparent', hover_color=PALETTE['card_hover'], border_width=1, border_color=PALETTE['border'], text_color=PALETTE['text_muted'], command=ewin.destroy).pack(side='right', padx=(6, 0))
             ctk.CTkButton(btn_row, text="💾 Save", width=100, height=32, corner_radius=8, fg_color=PALETTE['accent'], hover_color=PALETTE['accent_hover'], text_color='white', command=_save_edit).pack(side='right')
 

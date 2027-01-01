@@ -2372,7 +2372,12 @@ def main():
                         parts = [x for x in (it.get("paper_name"), it.get("subject_name")) if x]
                         code_s = f" [{it['syllabus_code']}]" if it.get("syllabus_code") else ""
                         task_s = f" | Task: {it['task_title']}" if it.get("task_title") else ""
-                        print(f"  + #{it['id']:<3} [{it['plan_name']}] {it['day']:<9} {it['start_time']} ({it['duration_min']}m) | {' · '.join(parts)}{code_s}{task_s}")
+                        brk_s = ""
+                        if it.get("long_break_min"):
+                            brk_s = f" | +{int(it['long_break_min'])}m LB"
+                        elif it.get("short_break_min"):
+                            brk_s = f" | +{int(it['short_break_min'])}m SB"
+                        print(f"  + #{it['id']:<3} [{it['plan_name']}] {it['day']:<9} {it['start_time']} ({it['duration_min']}m) | {' · '.join(parts)}{code_s}{task_s}{brk_s}")
                     for sk in res.get("skipped_items", []):
                         print_colored(f"  - [SKIP] [{sk['plan_name']}] {sk['day']} {sk['start_time']} ({sk['subject_name']}): {sk['reason']}", COLORS.YELLOW)
                     print_colored(

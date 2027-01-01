@@ -1230,6 +1230,8 @@ def import_timetable(filepath, target_plan=None, replace=False):
                     "subject_name": sub_name or item.get("title") or "(no subject)",
                     "syllabus_code": item.get("syllabus_code"),
                     "task_title": item.get("task_title"),
+                    "short_break_min": item.get("short_break_min"),
+                    "long_break_min": item.get("long_break_min"),
                 })
             except ValueError as err:
                 skipped += 1
